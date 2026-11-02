@@ -55,11 +55,11 @@ pub struct WatchButton {
 
 /// Built-in buttons in their default order: id and the name shown in the dashboard
 pub const BUILTIN: &[(&str, &str)] = &[
+	("dashboard", "Параметри (ця панель)"),
+	("edit", "Редагування вікон"),
 	("center", "Центрувати (монітори й клавіатуру туди, куди дивишся)"),
 	("keyboard", "Клавіатура"),
 	("trackers", "Калібрування трекерів"),
-	("dashboard", "Параметри (ця панель)"),
-	("edit", "Редагування вікон"),
 ];
 
 pub const PLUGIN_PREFIX: &str = "plugin:";
@@ -142,4 +142,19 @@ pub fn shown_buttons(config: &GeneralConfig) -> Vec<WatchButton> {
 		.into_iter()
 		.filter(|b| is_shown(config, &b.id))
 		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn defaults_are_lokinyas_setup() {
+		let config: GeneralConfig = serde_json::from_str("{}").unwrap();
+		assert_eq!(&*config.color_palette, "Lokinya");
+		assert!((config.ui_round_multiplier - 1.1).abs() < 1e-6);
+		let first: Vec<_> = all_buttons(&config).into_iter().take(5).map(|b| b.id).collect();
+		assert_eq!(first, ["dashboard", "edit", "center", "keyboard", "trackers"]);
+		assert!(wgui::palette::PALETTES.iter().any(|(name, _)| *name == "Lokinya"));
+	}
 }

@@ -85,6 +85,7 @@ const fn hex(hex: &str) -> drawing::Color {
 }
 
 pub static PALETTES: &[(&str, &WguiColorPalette)] = &[
+	("Lokinya", LOKINYA),
 	("Default", DEFAULT),
 	("Ayu Dusk", AYU),
 	("Catppuccin", CATPPUCCIN),
@@ -115,6 +116,29 @@ pub static PALETTES: &[(&str, &WguiColorPalette)] = &[
 	("Solarized Day", SOLARIZED_DAY),
 	("Tokyo Day", TOKYO_DAY),
 ];
+
+// Lokinya's own theme (mixed in the dashboard), the default of her build
+static LOKINYA: &WguiColorPalette = &WguiColorPalette {
+	colors: [
+		hex("#8A63FF"), // Primary
+		hex("#19122E"), // OnPrimary
+		hex("#FF79C6"), // Secondary
+		hex("#2E1624"), // OnSecondary
+		hex("#C98CFF"), // Tertiary
+		hex("#24192E"), // OnTertiary
+		hex("#FF5555"), // Danger
+		hex("#2E0F0F"), // OnDanger
+		hex("#17002B"), // Background
+		hex("#FFFFFF"), // OnBackground
+		hex("#331F45"), // BackgroundVariant
+		hex("#D1CCD5"), // OnBackgroundVariant
+		hex("#10001E"), // BackgroundContrast
+		hex("#FFFFFF"), // OnBackgroundContrast
+		hex("#514060"), // Outline
+		hex("#150027"), // Shadow
+		hex("#FFFFFF"), // Highlight
+	],
+};
 
 static DEFAULT: &WguiColorPalette = &WguiColorPalette {
 	colors: [

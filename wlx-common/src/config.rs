@@ -201,8 +201,13 @@ fn def_timezones() -> Vec<String> {
 	}
 }
 
-fn def_default() -> Arc<str> {
-	"Default".into()
+/// Lokinya's theme is the default of her build
+fn def_palette() -> Arc<str> {
+	"Lokinya".into()
+}
+
+const fn def_round() -> f32 {
+	1.1
 }
 
 fn def_theme_path() -> Arc<str> {
@@ -224,7 +229,7 @@ pub struct GeneralConfig {
 	#[serde(alias = "ui_animation_speed", alias = "animation_speed" /* old name */)]
 	pub ui_animation_speed: f32,
 
-	#[serde(default = "def_one")]
+	#[serde(default = "def_round")]
 	#[serde(alias = "ui_round_multiplier", alias = "round_multiplier" /* old name */)]
 	pub ui_round_multiplier: f32,
 
@@ -381,7 +386,7 @@ pub struct GeneralConfig {
 	#[serde(default)]
 	pub tutorial_graduated: bool,
 
-	#[serde(default = "def_default")]
+	#[serde(default = "def_palette")]
 	pub color_palette: Arc<str>,
 
 	#[serde(default)]

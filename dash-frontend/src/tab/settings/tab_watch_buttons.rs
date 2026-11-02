@@ -24,6 +24,7 @@ use crate::{
 enum Task {
 	Move(String, isize),
 	SetShown(String, bool),
+	ResetDefaults,
 }
 
 pub struct State {
@@ -48,6 +49,27 @@ impl State {
 			.instantiate_template(mp.doc_params, "HintText", mp.layout, c, params)?;
 
 		let tasks = Tasks::<Task>::new();
+
+		// back to the build's own order (all shown)
+		let reset_id = format!("{}", mp.idx);
+		mp.idx += 1;
+		let mut params = TemplateParams::new();
+		params.insert("id", &reset_id);
+		params.insert("text", "Як за замовчуванням");
+		params.insert("tooltip", "Повернути стандартний порядок і показати всі кнопки");
+		params.insert("icon", "@/dashboard/back.svg");
+		mp.parser_state
+			.instantiate_template(mp.doc_params, "ButtonRawText", mp.layout, c, params)?;
+		mp.parser_state
+			.fetch_component_as::<ComponentButton>(&reset_id)?
+			.on_click(Rc::new({
+				let tasks = tasks.clone();
+				move |_common, _e| {
+					tasks.push(Task::ResetDefaults);
+					Ok(())
+				}
+			}));
+
 		let list_id = {
 			let (pair, _) = mp.layout.add_child(
 				c,
@@ -104,6 +126,10 @@ impl State {
 					let item = order.remove(pos);
 					order.insert(target, item);
 					config.watch_buttons_order = order;
+				}
+				Task::ResetDefaults => {
+					config.watch_buttons_order.clear();
+					config.watch_buttons_hidden.clear();
 				}
 				Task::SetShown(id, shown) => {
 					config.watch_buttons_hidden.retain(|h| **h != *id);

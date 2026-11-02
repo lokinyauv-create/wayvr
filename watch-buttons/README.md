@@ -33,7 +33,7 @@ Order and visibility: dashboard → «Кнопки годинника».
 
 Commands run with `sh -c` inside this folder. Keep `active` cheap: it runs all the time.
 
-Install the examples: `curl -fsSL https://raw.githubusercontent.com/lokinyauv-create/wayvr/lokinya-build/get.sh | bash -s -- --buttons`
+The one-click installer (`get.sh`) adds the Discord buttons automatically. / Установник сам додає кнопки Discord.
 
 ## Discord mic and headphones (`discord-mute.*`, `discord-sound.*`)
 
@@ -62,6 +62,6 @@ and you are muted too): `discord-mute.py deaf-toggle` / `is-deaf`.
 
 ## Freya (`freya.*`)
 
-Example for Lokinya's own voice assistant (not published):
+For Lokinya's own voice assistant (not published, not installed by default):
 starts listening at once, lights up while it listens or answers. Use it as a template for
 your own scripts.
