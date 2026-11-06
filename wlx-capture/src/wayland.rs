@@ -45,6 +45,7 @@ pub enum OutputChangeEvent {
     Destroy(u32),
 }
 
+#[derive(Clone)]
 pub struct WlxOutput {
     pub wl_output: WlOutput,
     pub id: u32,

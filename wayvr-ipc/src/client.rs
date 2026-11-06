@@ -442,6 +442,11 @@ impl WayVRClient {
 		Ok(())
 	}
 
+	pub async fn fn_wlx_screen_repick(client: WayVRClientMutex, name: String) -> anyhow::Result<()> {
+		send_only!(client, &PacketClient::WlxScreenRepick(name));
+		Ok(())
+	}
+
 	pub async fn fn_wlx_handsfree(
 		client: WayVRClientMutex,
 		params: HandsfreeParams,

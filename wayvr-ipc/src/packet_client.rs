@@ -222,4 +222,6 @@ pub enum PacketClient {
 	WlxWindowAttribGet(Serial, WlxWindowAttribGetParams),
 	WlxWindowAttribSet(Serial, WlxWindowAttribSetParams),
 	WlxOverlaySetVisible(String, bool),
+	/// Forget the remembered monitor choice and ask the portal again for this screen.
+	WlxScreenRepick(String),
 }

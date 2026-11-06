@@ -53,6 +53,9 @@ where
                 app.tasks
                     .enqueue(TaskType::Input(InputTask::Haptics { device, haptics }));
             }
+            WayVRSignal::ScreenRepick(name) => {
+                crate::overlays::screen::repick_screen(app, &name);
+            }
             WayVRSignal::ShowHide => {
                 app.tasks.enqueue(TaskType::Overlay(OverlayTask::ShowHide));
             }

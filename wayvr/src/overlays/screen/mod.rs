@@ -23,6 +23,7 @@ pub mod mirror;
 pub mod pw;
 #[cfg(feature = "wayland")]
 pub mod wl;
+pub use wl::repick_screen;
 #[cfg(feature = "x11")]
 pub mod x11;
 

@@ -16,7 +16,7 @@ use wayvr_ipc::{
 
 use crate::helper::{
     WayVRClientState, wlr_input_capture, wlx_device_haptics, wlx_handsfree, wlx_input_state,
-    wlx_overlay_list, wlx_overlay_set_visible, wlx_panel_modify, wlx_show_hide, wlx_switch_set,
+    wlx_overlay_list, wlx_overlay_set_visible, wlx_panel_modify, wlx_screen_repick, wlx_show_hide, wlx_switch_set,
     wlx_window_attrib_get, wlx_window_attrib_set, wlx_window_state_get, wlx_window_state_set,
     wvr_process_get, wvr_process_launch, wvr_process_list, wvr_process_terminate,
 };
@@ -203,6 +203,9 @@ async fn run_once(state: &mut WayVRClientState, args: Args) -> anyhow::Result<()
         Subcommands::ShowHide => {
             wlx_show_hide(state).await;
         }
+        Subcommands::ScreenRepick { name } => {
+            wlx_screen_repick(state, name).await;
+        }
         Subcommands::PanelModify {
             overlay,
             element,
@@ -341,6 +344,11 @@ enum Subcommands {
     },
     /// Toggle overlay show or hide
     ShowHide,
+    /// Forget the remembered monitor and let the user pick a screen again (e.g. DP-1)
+    ScreenRepick {
+        /// Screen name, as in the overlay list
+        name: String,
+    },
     /// Apply a modification to a panel element
     PanelModify {
         /// The name of the overlay (XML file name without extension)

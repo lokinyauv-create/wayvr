@@ -346,6 +346,10 @@ impl Connection {
         params.signals.send(WayVRSignal::SwitchSet(set));
     }
 
+    fn handle_wlx_screen_repick(params: &mut TickParams, name: String) {
+        params.signals.send(WayVRSignal::ScreenRepick(name));
+    }
+
     fn handle_wlx_handsfree(params: &mut TickParams, payload: HandsfreeParams) {
         params.signals.send(WayVRSignal::Handsfree(payload));
     }
@@ -475,6 +479,9 @@ impl Connection {
             }
             PacketClient::WlxModifyPanel(custom_params) => {
                 Self::handle_wlx_panel(params, custom_params);
+            }
+            PacketClient::WlxScreenRepick(name) => {
+                Self::handle_wlx_screen_repick(params, name);
             }
             PacketClient::WlxHandsfree(payload) => {
                 Self::handle_wlx_handsfree(params, payload);

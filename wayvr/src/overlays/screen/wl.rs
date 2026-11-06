@@ -122,3 +122,41 @@ pub fn create_screens_wayland(
 
     Ok(ScreenCreateData { screens })
 }
+
+/// Forget the remembered monitor choice of a screen and ask the portal again.
+/// The old picture stays until the new choice is made.
+pub fn repick_screen(app: &mut AppState, name: &str) {
+    use crate::{
+        backend::task::{OverlayTask, TaskType},
+        windowing::OverlaySelector,
+    };
+
+    let Some(client) = WlxClient::new() else {
+        log::error!("repick_screen: no wayland connection");
+        return;
+    };
+    let Some(output) = client.outputs.values().find(|o| &*o.name == name).cloned() else {
+        log::error!("repick_screen: no output named {name}");
+        return;
+    };
+
+    if app.session.pw_tokens.arc_rm(name).is_some() {
+        if let Err(err) = crate::state::save_pw_token_config(app.session.pw_tokens.clone()) {
+            log::error!("Failed to save Pipewire token config: {err}");
+        }
+    }
+    log::info!("{name}: asking for a new screen choice");
+
+    app.tasks.enqueue(TaskType::Overlay(OverlayTask::Modify(
+        OverlaySelector::Name(output.name.clone()),
+        Box::new(move |app, owc| {
+            match ScreenCastBackend::new_wl(&output, None, app) {
+                Ok(backend) => {
+                    owc.backend = Box::new(backend);
+                    let _ = owc.backend.init(app);
+                }
+                Err(err) => log::error!("repick_screen: {err}"),
+            }
+        }),
+    )));
+}

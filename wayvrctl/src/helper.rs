@@ -183,6 +183,14 @@ pub async fn wlx_switch_set(state: &mut WayVRClientState, set: Option<usize>) {
     )
 }
 
+pub async fn wlx_screen_repick(state: &mut WayVRClientState, name: String) {
+    handle_empty_result(
+        WayVRClient::fn_wlx_screen_repick(state.wayvr_client.clone(), name)
+            .await
+            .context("failed to repick screen"),
+    )
+}
+
 pub async fn wlx_handsfree(state: &mut WayVRClientState, params: HandsfreeParams) {
     handle_empty_result(
         WayVRClient::fn_wlx_handsfree(state.wayvr_client.clone(), params)
