@@ -446,7 +446,21 @@ impl ControllerRenderer {
             out.push(self.upload_with(app, &mesh, shared, anim)?);
         }
         Ok(Hand {
-            base: Mat4::from_translation(Vec3::from(INDEX_OFFSET_POSITION)),
+            // Same as xrizer (what VRChat uses): the SteamVR model frame is the OpenXR grip pose
+            // moved by the inverse of the Knuckles "raw pose" offset
+            base: {
+                let _ = INDEX_OFFSET_POSITION;
+                let (rx, ry, rz) = if side == "left" {
+                    (15.392f32, -2.071f32, 0.303f32)
+                } else {
+                    (15.392, 2.071, -0.303)
+                };
+                Mat4::from_rotation_translation(
+                    Quat::from_euler(EulerRot::XYZ, rx.to_radians(), ry.to_radians(), rz.to_radians()),
+                    Vec3::new(0.0, -0.015, 0.13),
+                )
+                .inverse()
+            },
             parts: out,
         })
     }
