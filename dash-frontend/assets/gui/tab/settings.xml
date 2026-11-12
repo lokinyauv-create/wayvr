@@ -62,6 +62,13 @@
     </Button>
   </template>
 
+  <template name="HeadsetSlider">
+    <div flex_direction="row" align_items="center" gap="12">
+      <Slider id="${id}" width="260" height="24" min_value="${min}" max_value="${max}" step="${step}" value="${value}" />
+      <label id="${id}_label" text="${text}" weight="bold" />
+    </div>
+  </template>
+
   <!-- a choice in "Шолом": the chosen one has a bright frame -->
   <template name="ChoiceButton">
     <Button id="${id}" height="40" padding="10" round="10" border="3" color="${color}" border_color="${border}">
