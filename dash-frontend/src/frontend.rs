@@ -169,8 +169,9 @@ impl<T: 'static> Frontend<T> {
 
 		let tasks = FrontendTasks::new();
 
-		// Settings (look and feel) is the only tab left in this build
-		tasks.push(FrontendTask::SetTab(TabType::Settings));
+		// Lokinya's Monado build: always start on the home screen (no welcome tour)
+		let _ = params.show_welcome;
+		tasks.push(FrontendTask::SetTab(TabType::Home));
 
 		let id_label_time = state.get_widget_id("label_time")?;
 		let id_rect_content = state.get_widget_id("rect_content")?;
@@ -460,6 +461,21 @@ impl<T: 'static> Frontend<T> {
 			&self.state.fetch_component_as::<ComponentButton>("btn_close")?,
 			FrontendTask::HideDashboard,
 		);
+
+		// ################################
+		// SIDE BUTTONS (home, apps, games, settings; no Monado tab)
+		// ################################
+
+		for (id, tab) in [
+			("btn_side_home", TabType::Home),
+			("btn_side_apps", TabType::Apps),
+			("btn_side_games", TabType::Games),
+			("btn_side_settings", TabType::Settings),
+		] {
+			let btn = self.state.fetch_component_as::<ComponentButton>(id)?;
+			self.tasks.handle_button(&btn, FrontendTask::SetTab(tab));
+			self.side_buttons.push((tab, btn));
+		}
 
 		// ################################
 		// BOTTOM BAR BUTTONS

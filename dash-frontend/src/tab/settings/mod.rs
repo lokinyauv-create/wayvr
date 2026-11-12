@@ -54,6 +54,16 @@ pub struct TabSettings<T> {
 	marker: PhantomData<T>,
 }
 
+impl<T> crate::tab::Tab<T> for TabSettings<T> {
+	fn get_type(&self) -> crate::tab::TabType {
+		crate::tab::TabType::Settings
+	}
+
+	fn update(&mut self, frontend: &mut Frontend<T>, _time_ms: u32, data: &mut T) -> anyhow::Result<()> {
+		self.update_inner(frontend, data)
+	}
+}
+
 impl<T> TabSettings<T> {
 	pub fn new(frontend: &mut Frontend<T>, parent_id: WidgetID, data: &mut T) -> anyhow::Result<Self> {
 		let globals = frontend.layout.state.globals.clone();
@@ -90,12 +100,13 @@ impl<T> TabSettings<T> {
 		})
 	}
 
-	pub fn update(&mut self, frontend: &mut Frontend<T>, data: &mut T) -> anyhow::Result<()> {
+	fn update_inner(&mut self, frontend: &mut Frontend<T>, data: &mut T) -> anyhow::Result<()> {
 		if let Some(tab) = &mut self.look_and_feel {
 			let mut config_change_kind = None;
 
 			tab.update(&mut ViewUpdateParams {
 				layout: &mut frontend.layout,
+				executor: &frontend.executor,
 				general_config: frontend.interface.general_config(data),
 				config_change_kind: &mut config_change_kind,
 			})?;
@@ -112,6 +123,7 @@ impl<T> TabSettings<T> {
 			tab.update(
 				&mut ViewUpdateParams {
 					layout: &mut frontend.layout,
+					executor: &frontend.executor,
 					general_config: frontend.interface.general_config(data),
 					config_change_kind: &mut config_change_kind,
 				},

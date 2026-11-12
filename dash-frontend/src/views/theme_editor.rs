@@ -131,7 +131,7 @@ impl ViewTrait for View {
 					drop(globals);
 					par.general_config.color_palette = name.into();
 					par.layout.tasks.push(LayoutTask::RefreshPalette);
-					self.frontend_tasks.push(FrontendTask::MountSettings);
+					self.frontend_tasks.push(FrontendTask::SetTab(crate::tab::TabType::Settings));
 					par.config_change_kind.replace(ConfigChangeKind::WguiColorPaletteChange);
 					if let Some(c) = self.on_close_request.take() {
 						c();
