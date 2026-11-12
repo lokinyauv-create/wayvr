@@ -6,7 +6,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use wgui::{
 	components::{ComponentTrait, button::ComponentButton},
 	event::{CallbackMetadata, EventListenerKind, StyleSetRequest},
-	taffy::{self, LengthPercentageAuto, Rect},
+	taffy::{LengthPercentageAuto, Rect},
 	layout::WidgetID,
 	widget::EventResult,
 	parser::{Fetchable, ParseDocumentParams, ParserState, TemplateParams},
