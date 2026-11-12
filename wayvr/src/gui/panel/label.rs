@@ -205,6 +205,13 @@ pub(super) fn setup_custom_label<S: 'static>(
                 Ok(EventResult::Pass)
             })
         }
+        "ping" => {
+            ping::start();
+            Box::new(move |common, data, _, _| {
+                ping::on_tick(common, data);
+                Ok(EventResult::Pass)
+            })
+        }
         "trackers" => {
             let display = match attribs.get_value("_display").unwrap_or("status") {
                 "status" => TrackersDisplay::Status,
@@ -392,6 +399,7 @@ fn fps_on_tick(
             };
             (format!("{:.0} FPS", stats.fps), color)
         }
+        FpsDisplay::Reprojection if stats.reprojected_pct < 0.0 => (String::new(), state.good_color),
         FpsDisplay::Reprojection => {
             let pct = stats.reprojected_pct;
             let color = if pct <= 10.0 {
@@ -449,4 +457,67 @@ fn trackers_on_tick(
     };
     let label = data.obj.get_as_mut::<WidgetLabel>().unwrap();
     label.set_text(common, Translation::from_raw_text(&text));
+}
+
+/// Network ping to the internet (Cloudflare), shown on the watch as `_source="ping"`
+mod ping {
+    use std::{
+        process::{Command, Stdio},
+        sync::{
+            Once,
+            atomic::{AtomicI32, Ordering},
+        },
+        time::Duration,
+    };
+
+    use wgui::{drawing, event, i18n::Translation, widget::label::WidgetLabel};
+
+    const HOST: &str = "1.1.1.1";
+    /// latest ping in whole milliseconds, -1 = no answer yet
+    static LAST_MS: AtomicI32 = AtomicI32::new(-1);
+    static START: Once = Once::new();
+
+    pub fn start() {
+        START.call_once(|| {
+            std::thread::spawn(|| {
+                loop {
+                    LAST_MS.store(measure(), Ordering::Relaxed);
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            });
+        });
+    }
+
+    fn measure() -> i32 {
+        let Ok(out) = Command::new("ping")
+            .args(["-n", "-c", "1", "-W", "1", HOST])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return -1;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        text.split("time=")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|ms| ms.trim_end_matches("ms").parse::<f32>().ok())
+            .map_or(-1, |ms| ms.round() as i32)
+    }
+
+    pub fn on_tick(common: &mut event::CallbackDataCommon, data: &mut event::CallbackData) {
+        let label = data.obj.get_as_mut::<WidgetLabel>().unwrap();
+        let ms = LAST_MS.load(Ordering::Relaxed);
+        let (text, color) = if ms < 0 {
+            ("пінг —".to_string(), drawing::Color::new(0.69, 0.38, 0.38, 1.))
+        } else if ms <= 60 {
+            (format!("пінг {ms} мс"), drawing::Color::new(0.55, 0.84, 0.79, 1.))
+        } else if ms <= 120 {
+            (format!("пінг {ms} мс"), drawing::Color::new(0.90, 0.78, 0.45, 1.))
+        } else {
+            (format!("пінг {ms} мс"), drawing::Color::new(0.69, 0.38, 0.38, 1.))
+        };
+        label.set_color(common, wgui::color::WguiColor::Raw(color), true);
+        label.set_text(common, Translation::from_raw_text(&text));
+    }
 }

@@ -5,7 +5,8 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use wgui::{
 	components::{ComponentTrait, button::ComponentButton},
-	event::EventListenerKind,
+	event::{CallbackMetadata, EventListenerKind, StyleSetRequest},
+	taffy::{self, LengthPercentageAuto, Rect},
 	layout::WidgetID,
 	widget::EventResult,
 	parser::{Fetchable, ParseDocumentParams, ParserState, TemplateParams},
@@ -36,6 +37,9 @@ enum Task {
 struct Drag {
 	pressed: Option<String>,
 	hover: Option<String>,
+	/// pointer position at the press and the tile's place in the grid, to move the floating icon
+	start_pointer: glam::Vec2,
+	start_tile: glam::Vec2,
 }
 
 pub struct State {
@@ -82,19 +86,14 @@ impl State {
 				}
 			}));
 
-		let list_id = {
-			let (pair, _) = mp.layout.add_child(
-				c,
-				wgui::widget::div::WidgetDiv::create(),
-				wgui::taffy::Style {
-					flex_direction: wgui::taffy::FlexDirection::Row,
-					flex_wrap: wgui::taffy::FlexWrap::Wrap,
-					gap: wgui::taffy::prelude::length(6.0_f32),
-					..Default::default()
-				},
-			)?;
-			pair.id
-		};
+		// the watch in miniature: the tiles are laid out exactly as on the wrist
+		let preview_id = format!("{}", mp.idx);
+		mp.idx += 1;
+		let mut params = TemplateParams::new();
+		params.insert("id", &preview_id);
+		mp.parser_state
+			.instantiate_template(mp.doc_params, "WatchPreview", mp.layout, c, params)?;
+		let list_id = mp.parser_state.get_widget_id(&format!("{preview_id}_grid"))?;
 
 		let drag = Rc::new(RefCell::new(Drag::default()));
 		fill_list(
@@ -176,6 +175,9 @@ fn fill_list(
 ) -> anyhow::Result<()> {
 	*drag.borrow_mut() = Drag::default();
 
+	let mut floats: Vec<(String, &str, TemplateParams)> = Vec::new();
+	let mut items: Vec<(String, String)> = Vec::new(); // (button id, tile element id)
+
 	for (i, button) in all_buttons(config).into_iter().enumerate() {
 		let id = format!("watch_btn_{i}");
 		let shown = is_shown(config, &button.id);
@@ -189,28 +191,52 @@ fn fill_list(
 			if shown { "background_contrast" } else { "background_contrast(transparent)" },
 		);
 
-		let template = if let Some((icon, text)) = builtin_look(&button.id) {
+		params.insert("border", if shown { "primary" } else { "outline" });
+		params.insert("status", if shown { "● показується" } else { "○ сховано" });
+		params.insert("status_color", if shown { "primary" } else { "on_background_variant" });
+
+		// the floating icon of this tile is created now and shown while it is dragged
+		let mut fparams = TemplateParams::new();
+		let fid = format!("watch_float_{i}");
+		fparams.insert("id", &fid);
+
+		let (template, float_template) = if let Some((icon, text)) = builtin_look(&button.id) {
 			params.insert("icon", icon);
 			params.insert("text", text);
-			"WatchTile"
+			fparams.insert("icon", icon);
+			("WatchTile", "WatchFloat")
 		} else if let Some(plugin) = &button.plugin {
 			params.insert("text", &plugin.name);
+			fparams.insert("text", &plugin.name);
 			match plugin.icon_path().filter(|p| p.is_file()) {
 				Some(icon) => {
 					params.insert_str("icon", icon.to_string_lossy().to_string());
-					"WatchTileFile"
+					fparams.insert_str("icon", icon.to_string_lossy().to_string());
+					("WatchTileFile", "WatchFloatFile")
 				}
-				None => "WatchTileText",
+				None => ("WatchTileText", "WatchFloatText"),
 			}
 		} else {
 			params.insert("text", &button.title);
-			"WatchTileText"
+			fparams.insert("text", &button.title);
+			("WatchTileText", "WatchFloatText")
 		};
 		parser_state.instantiate_template(doc_params, template, layout, list_id, params)?;
+		floats.push((fid, float_template, fparams));
+		items.push((button.id.clone(), id));
+	}
 
+	// the floating icons come after the tiles, so they are drawn on top
+	for (fid, template, fparams) in floats.iter_mut() {
+		let params = std::mem::replace(fparams, TemplateParams::new());
+		parser_state.instantiate_template(doc_params, template, layout, list_id, params)?;
+		let _ = fid;
+	}
+
+	for (i, (bid, id)) in items.into_iter().enumerate() {
 		let component = parser_state.fetch_component_as::<ComponentButton>(&id)?;
 		let widget_id = component.base().get_id();
-		let bid = button.id.clone();
+		let float_id = parser_state.get_widget_id(&format!("watch_float_{i}"))?;
 
 		// which tile the pointer is over (the drop target)
 		layout.add_event_listener::<(), ()>(
@@ -246,10 +272,38 @@ fn fill_list(
 			Box::new({
 				let drag = drag.clone();
 				let bid = bid.clone();
-				move |_c, _d, (), ()| {
+				move |common, data, (), ()| {
 					let mut drag = drag.borrow_mut();
 					drag.pressed = Some(bid.clone());
 					drag.hover = Some(bid.clone());
+					if let CallbackMetadata::MouseButton(e) = &data.metadata {
+						drag.start_pointer = e.pos;
+					}
+					drag.start_tile = common.state.get_node_boundary(data.node_id).pos;
+					common.alterables.set_widget_visible(float_id, true);
+					common.alterables.set_style(float_id, float_margin(drag.start_tile + glam::vec2(26.0, 20.0)));
+					common.alterables.mark_redraw();
+					// no swipe-scrolling of the page while a tile is held
+					Ok(EventResult::ConsumedExclusive)
+				}
+			}),
+		);
+		// the floating icon follows the pointer
+		layout.add_event_listener::<(), ()>(
+			widget_id,
+			EventListenerKind::MouseMotion,
+			Box::new({
+				let drag = drag.clone();
+				move |common, data, (), ()| {
+					let drag = drag.borrow();
+					if drag.pressed.is_none() {
+						return Ok(EventResult::Pass);
+					}
+					if let CallbackMetadata::MousePosition(m) = &data.metadata {
+						let at = drag.start_tile + (m.pos - drag.start_pointer) + glam::vec2(26.0, 20.0);
+						common.alterables.set_style(float_id, float_margin(at));
+						common.alterables.mark_redraw();
+					}
 					Ok(EventResult::Pass)
 				}
 			}),
@@ -262,11 +316,12 @@ fn fill_list(
 			Box::new({
 				let drag = drag.clone();
 				let tasks = tasks.clone();
-				move |_c, _d, (), ()| {
+				move |common, _d, (), ()| {
 					let mut drag = drag.borrow_mut();
 					let Some(from) = drag.pressed.take() else {
 						return Ok(EventResult::Pass);
 					};
+					common.alterables.set_widget_visible(float_id, false);
 					match drag.hover.take() {
 						Some(to) if to != from => tasks.push(Task::MoveTo(from, to)),
 						_ => tasks.push(Task::Toggle(from)),
@@ -277,4 +332,14 @@ fn fill_list(
 		);
 	}
 	Ok(())
+}
+
+/// Where the floating icon sits: its offset inside the grid (it is positioned absolutely)
+fn float_margin(at: glam::Vec2) -> StyleSetRequest {
+	StyleSetRequest::Margin(Rect {
+		left: LengthPercentageAuto::length(at.x - 26.0),
+		right: LengthPercentageAuto::length(0.0),
+		top: LengthPercentageAuto::length(at.y - 26.0),
+		bottom: LengthPercentageAuto::length(0.0),
+	})
 }

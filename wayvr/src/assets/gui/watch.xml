@@ -80,6 +80,7 @@
       <div flex_direction="column" align_items="center">
         <label text="90 FPS" _source="fps" _display="fps" size="~fps_size" weight="bold" align="center" />
         <label text="репр. 0%" _source="fps" _display="reprojection" size="~fps_repr_size" weight="bold" align="center" />
+        <label text="пінг 18 мс" _source="ping" size="~fps_repr_size" weight="bold" align="center" />
       </div>
     </div>
   </template>

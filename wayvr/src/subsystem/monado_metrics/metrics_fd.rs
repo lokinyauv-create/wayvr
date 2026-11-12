@@ -12,6 +12,8 @@ pub struct MonadoMetricsFd {
     stream_writer: UnixStream,
 
     records: VecDeque<proto::Record>,
+    /// bytes read but not decoded yet (a message can arrive in pieces)
+    pending: Vec<u8>,
 }
 
 const RECORD_QUEUE_SIZE: usize = 500;
@@ -28,6 +30,7 @@ impl MonadoMetricsFd {
             stream_reader,
             stream_writer,
             records: VecDeque::new(),
+            pending: Vec::new(),
         })
     }
 
@@ -49,23 +52,35 @@ impl MonadoMetricsFd {
 
     // called every frame
     pub fn update(&mut self) {
-        let mut buf: [u8; 1024] = [0; 1024];
+        let mut buf: [u8; 4096] = [0; 4096];
 
         while let Ok(byte_count) = self.stream_reader.read(&mut buf) {
             if byte_count == 0 {
-                debug_assert!(false);
                 break;
             }
+            self.pending.extend_from_slice(&buf[..byte_count]);
+        }
 
-            let res: Result<proto::Record, _> = prost::Message::decode_length_delimited(&buf[..]);
-            match res {
+        let mut consumed = 0;
+        loop {
+            let mut cursor = &self.pending[consumed..];
+            if cursor.is_empty() {
+                break;
+            }
+            let before = cursor.len();
+            match <proto::Record as prost::Message>::decode_length_delimited(&mut cursor) {
                 Ok(record) => {
+                    consumed += before - cursor.len();
                     self.parse_message(record);
                 }
-                Err(e) => {
-                    log::error!("decode error: {e}");
-                }
+                // the rest of the message has not arrived yet
+                Err(_) => break,
             }
+        }
+        self.pending.drain(..consumed);
+        // never let a broken stream grow without bound
+        if self.pending.len() > 1 << 20 {
+            self.pending.clear();
         }
     }
 }

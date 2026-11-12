@@ -426,6 +426,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
         if let Some(monado_state) = &mut app.monado_state {
             monado_state.update();
+            app.frame_stats = monado_state.frame_stats;
         }
 
         // Layer composition
