@@ -44,7 +44,8 @@ impl WhisperSttConfig {
 
         Self {
             model_path: model_path.as_ref().to_path_buf(),
-            language: None,
+            // Lokinya speaks Ukrainian and English: let Whisper detect the language
+            language: Some("auto".to_string()),
             initial_prompt: None,
             n_threads,
             partial_decode_interval_ms: 700,
