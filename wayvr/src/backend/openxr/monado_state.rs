@@ -77,9 +77,41 @@ impl MonadoState {
     }
 }
 
+/// Where the OpenXR layer writes (`/dev/shm` is shared with Proton's container)
+pub fn game_fps_dir() -> std::path::PathBuf {
+    // SAFETY: getuid has no preconditions
+    let uid = unsafe { libc_getuid() };
+    std::path::PathBuf::from(format!("/dev/shm/xr-fps-{uid}"))
+}
+
+unsafe extern "C" {
+    #[link_name = "getuid"]
+    fn libc_getuid() -> u32;
+}
+
+/// pid of the game that reported its frame rate last (a report younger than 3 s)
+pub fn running_game_pid() -> Option<u32> {
+    let mut newest: Option<(SystemTime, u32)> = None;
+    for entry in std::fs::read_dir(game_fps_dir()).ok()?.flatten() {
+        let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else {
+            continue;
+        };
+        if modified.elapsed().unwrap_or(Duration::MAX) > Duration::from_secs(3) {
+            continue;
+        }
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        if newest.is_none_or(|(t, _)| modified > t) {
+            newest = Some((modified, pid));
+        }
+    }
+    newest.map(|(_, pid)| pid)
+}
+
 /// The newest report of a running game; stale files (a game that quit) are removed
 fn read_game_fps() -> Option<FrameStats> {
-    let dir = std::path::Path::new(&std::env::var_os("XDG_RUNTIME_DIR")?).join("xr-fps");
+    let dir = game_fps_dir();
     let mut newest: Option<(SystemTime, FrameStats)> = None;
 
     for entry in std::fs::read_dir(&dir).ok()?.flatten() {

@@ -459,7 +459,9 @@ fn trackers_on_tick(
     label.set_text(common, Translation::from_raw_text(&text));
 }
 
-/// Network ping to the internet (Cloudflare), shown on the watch as `_source="ping"`
+/// Ping on the watch, `_source="ping"`: to the server of the game that is running (found from the
+/// game's own network connections, so it works for every game without setup); without a game,
+/// to the internet (Cloudflare).
 mod ping {
     use std::{
         process::{Command, Stdio},
@@ -472,8 +474,10 @@ mod ping {
 
     use wgui::{drawing, event, i18n::Translation, widget::label::WidgetLabel};
 
-    const HOST: &str = "1.1.1.1";
-    /// latest ping in whole milliseconds, -1 = no answer yet
+    use crate::backend::openxr::monado_state::running_game_pid;
+
+    const INTERNET: &str = "1.1.1.1";
+    /// latest ping in whole milliseconds, -1 = no answer
     static LAST_MS: AtomicI32 = AtomicI32::new(-1);
     static START: Once = Once::new();
 
@@ -481,16 +485,20 @@ mod ping {
         START.call_once(|| {
             std::thread::spawn(|| {
                 loop {
-                    LAST_MS.store(measure(), Ordering::Relaxed);
+                    let ms = match running_game_pid() {
+                        Some(pid) => game_ping(pid),
+                        None => icmp(INTERNET),
+                    };
+                    LAST_MS.store(ms, Ordering::Relaxed);
                     std::thread::sleep(Duration::from_secs(2));
                 }
             });
         });
     }
 
-    fn measure() -> i32 {
+    fn icmp(host: &str) -> i32 {
         let Ok(out) = Command::new("ping")
-            .args(["-n", "-c", "1", "-W", "1", HOST])
+            .args(["-n", "-c", "1", "-W", "1", host])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
@@ -503,6 +511,71 @@ mod ping {
             .and_then(|rest| rest.split_whitespace().next())
             .and_then(|ms| ms.trim_end_matches("ms").parse::<f32>().ok())
             .map_or(-1, |ms| ms.round() as i32)
+    }
+
+    fn is_public(ip: &str) -> bool {
+        !(ip.starts_with("127.")
+            || ip.starts_with("10.")
+            || ip.starts_with("192.168.")
+            || ip.starts_with("169.254.")
+            || ip.starts_with("::")
+            || ip.starts_with("fe80")
+            || ip.starts_with("fd")
+            || ip.starts_with("[::")
+            || ip.starts_with("172.16.")
+            || ip.starts_with("172.17.")
+            || ip.starts_with("172.18.")
+            || ip.starts_with("172.19.")
+            || ip.starts_with("172.2")
+            || ip.starts_with("172.30.")
+            || ip.starts_with("172.31.")
+            || ip == "*")
+    }
+
+    /// Ping of one game: its UDP server (ICMP), else the round trip time of its TCP connections
+    fn game_ping(pid: u32) -> i32 {
+        let Ok(out) = Command::new("ss")
+            .args(["-tunpiH"])
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return -1;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let needle = format!("pid={pid},");
+
+        let mut udp_peers: Vec<String> = Vec::new();
+        let mut tcp_rtt_min: Option<f32> = None;
+        let mut current: Option<(bool, bool)> = None; // (is_udp, belongs to the game)
+        for line in text.lines() {
+            if line.starts_with("udp") || line.starts_with("tcp") {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                let mine = line.contains(&needle);
+                let peer = cols.get(5).copied().unwrap_or("*");
+                let peer_ip = peer.rsplit_once(':').map_or(peer, |(ip, _)| ip).trim_matches(['[', ']']);
+                let useful = mine && is_public(peer_ip);
+                if useful && line.starts_with("udp") && !udp_peers.iter().any(|p| p == peer_ip) {
+                    udp_peers.push(peer_ip.to_string());
+                }
+                current = Some((line.starts_with("udp"), useful));
+            } else if let Some((false, true)) = current
+                && let Some(rtt) = line
+                    .split_whitespace()
+                    .find_map(|w| w.strip_prefix("rtt:"))
+                    .and_then(|r| r.split('/').next())
+                    .and_then(|r| r.parse::<f32>().ok())
+            {
+                tcp_rtt_min = Some(tcp_rtt_min.map_or(rtt, |m: f32| m.min(rtt)));
+            }
+        }
+
+        for peer in udp_peers.iter().take(3) {
+            let ms = icmp(peer);
+            if ms >= 0 {
+                return ms;
+            }
+        }
+        tcp_rtt_min.map_or(-1, |ms| ms.round() as i32)
     }
 
     pub fn on_tick(common: &mut event::CallbackDataCommon, data: &mut event::CallbackData) {
