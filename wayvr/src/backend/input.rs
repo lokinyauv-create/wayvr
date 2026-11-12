@@ -73,6 +73,10 @@ pub struct InputState {
     pub devices: Vec<TrackedDevice>,
     pub handsfree_state: PointerState,
     pub picking_focus: FocusPickState,
+    /// "press a button to assign it" (set by the dashboard; OpenXR input fills `learned`)
+    pub learn_mode: bool,
+    /// "<left|right>:<input>" of the button pressed while `learn_mode` was on, e.g. "right:trackpad/touch"
+    pub learned: Option<String>,
     processes: Vec<Child>,
     disable_lerp_until: Instant,
     pub head_yaw_total: f64,
@@ -89,6 +93,8 @@ impl InputState {
             processes: Vec::new(),
             handsfree_state: PointerState::default(),
             picking_focus: FocusPickState::None,
+            learn_mode: false,
+            learned: None,
             disable_lerp_until: Instant::now(),
             head_yaw_total: 0.0,
             head_last_yaw: None,

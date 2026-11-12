@@ -140,6 +140,12 @@ impl Default for DashInterfaceEmulated {
 }
 
 impl DashInterface<()> for DashInterfaceEmulated {
+	fn input_learn_start(&mut self, _: &mut ()) {}
+	fn input_learn_poll(&mut self, _: &mut ()) -> Option<String> {
+		None
+	}
+	fn input_learn_cancel(&mut self, _: &mut ()) {}
+
 	fn window_list(&mut self, _: &mut ()) -> anyhow::Result<Vec<WvrWindow>> {
 		Ok(self.windows.iter().map(|(handle, w)| w.to(handle)).collect())
 	}

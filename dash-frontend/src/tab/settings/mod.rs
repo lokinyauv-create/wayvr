@@ -127,6 +127,19 @@ impl<T> TabSettings<T> {
 		if let Some(tab) = &mut self.bindings {
 			let globals = frontend.layout.state.globals.clone();
 			tab.update(&mut frontend.layout, &mut self.state, &doc_params(&globals))?;
+			if tab.take_start_request() {
+				frontend.interface.input_learn_start(data);
+			}
+			if tab.take_cancel_request() {
+				frontend.interface.input_learn_cancel(data);
+			}
+			if tab.is_learning()
+				&& let Some(pressed) = frontend.interface.input_learn_poll(data)
+			{
+				tab.on_learned(&pressed);
+				// shown again on the next update
+				tab.update(&mut frontend.layout, &mut self.state, &doc_params(&globals))?;
+			}
 		}
 
 		if let Some(tab) = &mut self.headset {

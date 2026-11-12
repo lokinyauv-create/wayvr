@@ -39,14 +39,13 @@ const INPUTS: &[(&str, &str)] = &[
 	("Грип", "squeeze/force"),
 ];
 
-/// 0 = off, 1 = left, 2 = right, 3 = both
-const HANDS: &[&str] = &["Вимкнено", "Ліва рука", "Права рука", "Обидві руки"];
-const PRESSES: &[&str] = &["1 натиск", "2 натиски (двічі)", "3 натиски (тричі)"];
+const PRESSES: &[&str] = &["Натиск: 1", "Натиск: 2 (двічі)", "Натиск: 3 (тричі)"];
 
+/// What is assigned to an action: a button per hand (index into INPUTS) and how many presses
 #[derive(Clone, Copy, PartialEq)]
 struct Binding {
-	hand: usize,
-	input: usize,
+	left: Option<usize>,
+	right: Option<usize>,
 	presses: usize,
 }
 
@@ -71,7 +70,7 @@ fn first_path(v: &Value) -> Option<&str> {
 }
 
 fn read_binding(profiles: &[Value], key: &str) -> Binding {
-	let mut b = Binding { hand: 0, input: 0, presses: 0 };
+	let mut b = Binding { left: None, right: None, presses: 0 };
 	let Some(action) = profiles
 		.iter()
 		.find(|p| p["profile"] == PROFILE)
@@ -80,21 +79,11 @@ fn read_binding(profiles: &[Value], key: &str) -> Binding {
 	else {
 		return b;
 	};
-	let (mut left, mut right) = (false, false);
-	for (side, flag) in [("left", &mut left), ("right", &mut right)] {
+	for (side, slot) in [("left", &mut b.left), ("right", &mut b.right)] {
 		if let Some(path) = action.get(side).and_then(first_path) {
-			*flag = true;
-			if let Some(i) = INPUTS.iter().position(|(_, suffix)| path.ends_with(suffix)) {
-				b.input = i;
-			}
+			*slot = INPUTS.iter().position(|(_, suffix)| path.ends_with(suffix));
 		}
 	}
-	b.hand = match (left, right) {
-		(true, true) => 3,
-		(true, false) => 1,
-		(false, true) => 2,
-		_ => 0,
-	};
 	b.presses = if action.get("triple_click").and_then(Value::as_bool) == Some(true) {
 		2
 	} else if action.get("double_click").and_then(Value::as_bool) == Some(true) {
@@ -111,14 +100,13 @@ fn write_binding(key: &str, b: Binding) {
 		return;
 	};
 	let mut action = Map::new();
-	if b.hand != 0 {
-		let suffix = INPUTS[b.input].1;
-		if b.hand == 1 || b.hand == 3 {
-			action.insert("left".into(), json!(format!("/user/hand/left/input/{suffix}")));
-		}
-		if b.hand == 2 || b.hand == 3 {
-			action.insert("right".into(), json!(format!("/user/hand/right/input/{suffix}")));
-		}
+	if let Some(i) = b.left {
+		action.insert("left".into(), json!(format!("/user/hand/left/input/{}", INPUTS[i].1)));
+	}
+	if let Some(i) = b.right {
+		action.insert("right".into(), json!(format!("/user/hand/right/input/{}", INPUTS[i].1)));
+	}
+	if b.left.is_some() || b.right.is_some() {
 		match b.presses {
 			1 => {
 				action.insert("double_click".into(), json!(true));
@@ -148,8 +136,10 @@ fn write_binding(key: &str, b: Binding) {
 
 #[derive(Clone)]
 enum Task {
-	CycleHand(usize),
-	CycleInput(usize),
+	/// wait for a button press on a controller to assign it to this action
+	Learn(usize),
+	CancelLearn,
+	Clear(usize, bool), // action, left hand?
 	CyclePresses(usize),
 	Apply,
 }
@@ -159,6 +149,11 @@ pub struct State {
 	root_id: WidgetID,
 	bindings: Vec<Binding>,
 	changed_since_apply: bool,
+	/// the action that waits for a button press
+	learning: Option<usize>,
+	start_request: bool,
+	cancel_request: bool,
+	redraw: bool,
 }
 
 impl State {
@@ -179,9 +174,53 @@ impl State {
 		let profiles = load_file();
 		let bindings = ACTIONS.iter().map(|(key, _)| read_binding(&profiles, key)).collect();
 		let tasks = Tasks::<Task>::new();
-		let state = State { tasks, root_id, bindings, changed_since_apply: false };
+		let state = State {
+			tasks,
+			root_id,
+			bindings,
+			changed_since_apply: false,
+			learning: None,
+			start_request: false,
+			cancel_request: false,
+			redraw: false,
+		};
 		fill(mp.layout, mp.parser_state, mp.doc_params, &state)?;
 		Ok(state)
+	}
+
+	/// the dashboard asks the controllers for a button press (once)
+	pub fn take_start_request(&mut self) -> bool {
+		std::mem::take(&mut self.start_request)
+	}
+
+	pub fn take_cancel_request(&mut self) -> bool {
+		std::mem::take(&mut self.cancel_request)
+	}
+
+	pub fn is_learning(&self) -> bool {
+		self.learning.is_some()
+	}
+
+	/// A controller button was pressed: "<left|right>:<input>"
+	pub fn on_learned(&mut self, pressed: &str) {
+		let Some(action) = self.learning.take() else {
+			return;
+		};
+		let Some((side, input)) = pressed.split_once(':') else {
+			return;
+		};
+		let Some(idx) = INPUTS.iter().position(|(_, suffix)| *suffix == input) else {
+			return;
+		};
+		let b = &mut self.bindings[action];
+		if side == "left" {
+			b.left = Some(idx);
+		} else {
+			b.right = Some(idx);
+		}
+		write_binding(ACTIONS[action].0, *b);
+		self.changed_since_apply = true;
+		self.redraw = true;
 	}
 
 	pub fn update(
@@ -193,13 +232,21 @@ impl State {
 		let mut changed = false;
 		for task in self.tasks.drain() {
 			match task {
-				Task::CycleHand(i) => {
-					self.bindings[i].hand = (self.bindings[i].hand + 1) % HANDS.len();
-					write_binding(ACTIONS[i].0, self.bindings[i]);
-					self.changed_since_apply = true;
+				Task::Learn(i) => {
+					self.learning = Some(i);
+					self.start_request = true;
 				}
-				Task::CycleInput(i) => {
-					self.bindings[i].input = (self.bindings[i].input + 1) % INPUTS.len();
+				Task::CancelLearn => {
+					if self.learning.take().is_some() {
+						self.cancel_request = true;
+					}
+				}
+				Task::Clear(i, left) => {
+					if left {
+						self.bindings[i].left = None;
+					} else {
+						self.bindings[i].right = None;
+					}
 					write_binding(ACTIONS[i].0, self.bindings[i]);
 					self.changed_since_apply = true;
 				}
@@ -218,7 +265,7 @@ impl State {
 			}
 			changed = true;
 		}
-		if changed {
+		if changed || std::mem::take(&mut self.redraw) {
 			layout.remove_children(self.root_id);
 			fill(layout, parser_state, doc_params, self)?;
 		}
@@ -263,7 +310,7 @@ fn fill(
 	let mut hint = TemplateParams::new();
 	hint.insert(
 		"text",
-		"Для кожної дії: рука, кнопка і кількість натискань. Торкнись кнопки, щоб перемкнути на наступний варіант. Після змін натисни «Застосувати» (WayVR перезапуститься за секунду; гра не закривається).",
+		"Натисни «Призначити» біля дії, потім просто натисни потрібну кнопку або торкнись трекпада на контролері — вона запам'ятається для тієї руки. Кількість натисків перемикається торканням. Після змін натисни «Застосувати».",
 	);
 	parser_state.instantiate_template(doc_params, "HintText", layout, state.root_id, hint)?;
 
@@ -284,11 +331,30 @@ fn fill(
 			},
 		)?;
 		let row = pair.id;
-		let on = b.hand != 0;
-		button(layout, parser_state, doc_params, row, &format!("bind_hand_{i}"), HANDS[b.hand], on, &state.tasks, Task::CycleHand(i))?;
-		if on {
-			button(layout, parser_state, doc_params, row, &format!("bind_input_{i}"), INPUTS[b.input].0, true, &state.tasks, Task::CycleInput(i))?;
+
+		for (left, slot, side) in [(true, b.left, "Ліва"), (false, b.right, "Права")] {
+			if let Some(input) = slot {
+				button(
+					layout, parser_state, doc_params, row,
+					&format!("bind_{}_{i}", if left { "l" } else { "r" }),
+					&format!("{side}: {}  ✕", INPUTS[input].0),
+					true, &state.tasks, Task::Clear(i, left),
+				)?;
+			}
+		}
+		if b.left.is_some() || b.right.is_some() {
 			button(layout, parser_state, doc_params, row, &format!("bind_press_{i}"), PRESSES[b.presses], true, &state.tasks, Task::CyclePresses(i))?;
+		}
+		if state.learning == Some(i) {
+			button(
+				layout, parser_state, doc_params, row, &format!("bind_learn_{i}"),
+				"Натисни кнопку на контролері…  (скасувати)", true, &state.tasks, Task::CancelLearn,
+			)?;
+		} else {
+			button(
+				layout, parser_state, doc_params, row, &format!("bind_learn_{i}"),
+				"Призначити кнопку", false, &state.tasks, Task::Learn(i),
+			)?;
 		}
 	}
 

@@ -28,7 +28,30 @@ static CLICK_TIMES: [Duration; 3] = [
     Duration::from_millis(750),
 ];
 
+/// Inputs of the Valve Index controllers that can be assigned in "press a button" mode
+pub(super) const LEARN_INPUTS: &[&str] = &[
+    "trackpad/touch",
+    "trackpad/force",
+    "a/click",
+    "b/click",
+    "system/click",
+    "thumbstick/click",
+    "thumbstick/touch",
+    "trigger/click",
+    "squeeze/force",
+];
+
+/// One boolean action per hand and input, bound only for the Index controllers
+pub(super) struct LearnAction {
+    side: &'static str,
+    input: &'static str,
+    action: xr::Action<bool>,
+}
+
 pub(super) struct OpenXrInputSource {
+    learn: Vec<LearnAction>,
+    /// press-a-button mode counts only after every button was released once (a thumb resting on the trackpad)
+    learn_armed: bool,
     action_set: xr::ActionSet,
     pointers: [OpenXrPointer; 2],
     handsfree_pointer: OpenXrPointer,
@@ -182,13 +205,27 @@ impl OpenXrInputSource {
         let mut right_source = OpenXrHandSource::new(&mut action_set, "right")?;
         let mut fallback_source = OpenXrHandSource::new(&mut action_set, "handsfree")?;
 
+        let mut learn = Vec::new();
+        for side in ["left", "right"] {
+            for input in LEARN_INPUTS {
+                let name = format!("learn_{side}_{}", input.replace('/', "_"));
+                learn.push(LearnAction {
+                    side,
+                    input,
+                    action: action_set.create_action::<bool>(&name, &name, &[])?,
+                });
+            }
+        }
+
         let mut hands: [&mut OpenXrHandSource; 3] =
             [&mut left_source, &mut right_source, &mut fallback_source];
-        suggest_bindings(&xr.instance, &mut hands);
+        suggest_bindings(&xr.instance, &mut hands, &learn);
 
         xr.session.attach_action_sets(&[&action_set])?;
 
         Ok(Self {
+            learn,
+            learn_armed: false,
             action_set,
             pointers: [
                 OpenXrPointer::new(xr, left_source)?,
@@ -215,6 +252,28 @@ impl OpenXrInputSource {
 
     pub fn update(&mut self, xr: &XrState, app: &mut AppState) -> anyhow::Result<()> {
         xr.session.sync_actions(&[(&self.action_set).into()])?;
+
+        if app.input_state.learn_mode {
+            let mut pressed = None;
+            for l in &self.learn {
+                let state = l.action.state(&xr.session, xr::Path::NULL)?;
+                if state.is_active && state.current_state {
+                    pressed = Some(format!("{}:{}", l.side, l.input));
+                    break;
+                }
+            }
+            match pressed {
+                None => self.learn_armed = true,
+                Some(p) if self.learn_armed => {
+                    app.input_state.learned = Some(p);
+                    app.input_state.learn_mode = false;
+                    self.learn_armed = false;
+                }
+                Some(_) => {}
+            }
+        } else {
+            self.learn_armed = false;
+        }
 
         let loc = xr.view.locate(&xr.stage, xr.predicted_display_time)?;
         let hmd = posef_to_transform(&loc.pose);
@@ -719,7 +778,11 @@ macro_rules! set_threshold_for {
     };
 }
 
-fn suggest_bindings(instance: &xr::Instance, hands: &mut [&mut OpenXrHandSource; 3]) {
+fn suggest_bindings(
+    instance: &xr::Instance,
+    hands: &mut [&mut OpenXrHandSource; 3],
+    learn: &[LearnAction],
+) {
     let profiles = load_xr_input_profiles();
 
     for profile in profiles {
@@ -798,6 +861,16 @@ fn suggest_bindings(instance: &xr::Instance, hands: &mut [&mut OpenXrHandSource;
             );
 
             add_custom!(profile.move_mouse, move_mouse, hands, bindings, instance);
+
+            // every Index input, so any button can be assigned by pressing it
+            if profile.profile == "/interaction_profiles/valve/index_controller" {
+                for l in learn {
+                    let path = format!("/user/hand/{}/input/{}", l.side, l.input);
+                    if let Some(p) = to_paths(Some(path.as_str()), instance) {
+                        bindings.push(xr::Binding::new(&l.action, p));
+                    }
+                }
+            }
 
             if instance
                 .suggest_interaction_profile_bindings(profile_path, &bindings)

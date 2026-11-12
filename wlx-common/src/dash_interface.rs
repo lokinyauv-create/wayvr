@@ -93,6 +93,12 @@ pub trait DashInterface<T> {
 	fn monado_metrics_set_enabled(&mut self, data: &mut T, enabled: bool) -> bool;
 	fn monado_metrics_dump_session_frames(&mut self, data: &mut T) -> Vec<MonadoDumpSessionFrame>;
 	fn playspace_task(&mut self, data: &mut T, mode: DashPlayspaceTask) -> anyhow::Result<()>;
+	/// Start "press a button on a controller to assign it"
+	fn input_learn_start(&mut self, data: &mut T);
+	/// The pressed button as "<left|right>:<input>" once there is one, e.g. "right:trackpad/touch"
+	fn input_learn_poll(&mut self, data: &mut T) -> Option<String>;
+	/// Stop waiting for a button
+	fn input_learn_cancel(&mut self, data: &mut T);
 	fn desktop_finder<'a>(&'a mut self, data: &'a mut T) -> &'a mut DesktopFinder;
 	fn general_config<'a>(&'a mut self, data: &'a mut T) -> &'a mut GeneralConfig;
 	fn config_changed(&mut self, data: &mut T, kind: ConfigChangeKind);

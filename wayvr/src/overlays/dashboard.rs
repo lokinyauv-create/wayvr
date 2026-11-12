@@ -392,6 +392,20 @@ impl DashInterfaceLive {
 }
 
 impl DashInterface<AppState> for DashInterfaceLive {
+    fn input_learn_start(&mut self, app: &mut AppState) {
+        app.input_state.learned = None;
+        app.input_state.learn_mode = true;
+    }
+
+    fn input_learn_poll(&mut self, app: &mut AppState) -> Option<String> {
+        app.input_state.learned.take()
+    }
+
+    fn input_learn_cancel(&mut self, app: &mut AppState) {
+        app.input_state.learn_mode = false;
+        app.input_state.learned = None;
+    }
+
     fn window_list(&mut self, app: &mut AppState) -> anyhow::Result<Vec<WvrWindow>> {
         let wvr_server = app.wvr_server.as_mut().unwrap();
         Ok(wvr_server
