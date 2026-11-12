@@ -20,6 +20,8 @@ const PROFILE: &str = "/interaction_profiles/valve/index_controller";
 const ACTIONS: &[(&str, &str)] = &[
 	("space_drag", "Рух простору (затисни й рухай рукою)"),
 	("space_reset", "Скинути простір на місце"),
+	("space_gravity", "Гравітація простору (вмикнути / вимкнути)"),
+	("fix_floor", "Виправити підлогу (поклади контролер на підлогу, є 5 секунд)"),
 	("show_hide", "Показати / сховати екрани"),
 	("toggle_dashboard", "Меню WayVR"),
 	("snap_turn_left", "Повернути простір ліворуч"),

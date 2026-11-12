@@ -1,6 +1,9 @@
+use std::time::{Duration, Instant};
+
 use glam::{Affine3A, Mat3A, Quat, Vec3, Vec3A, vec3a};
 use libmonado::{Monado, Pose, ReferenceSpaceType};
-use wgui::log::LogErr;
+use wgui::{i18n::Translation, log::LogErr};
+use wlx_common::overlays::ToastTopic;
 
 use crate::{
     backend::{
@@ -8,6 +11,7 @@ use crate::{
         task::PlayspaceTask,
     },
     state::{AppState, PlayspaceState, load_playspace_state, save_playspace_state},
+    overlays::toast::Toast,
     windowing::manager::OverlayWindowManager,
 };
 
@@ -24,6 +28,10 @@ pub(super) struct PlayspaceMover {
     rotate: Option<MoverData<Quat>>,
     gravity: SpaceGravity,
     playspace_state: PlayspaceState,
+    /// "fix floor" was started with a button: the moment it happens (the controller is put on the floor first)
+    fix_floor_at: Option<Instant>,
+    /// the saved floor/center was put back into Monado after it started
+    restored_saved: bool,
 }
 
 impl PlayspaceMover {
@@ -35,6 +43,8 @@ impl PlayspaceMover {
             rotate: None,
             gravity: SpaceGravity::new(),
             playspace_state: load_playspace_state().unwrap_or_default(),
+            fix_floor_at: None,
+            restored_saved: false,
         }
     }
 
@@ -72,6 +82,76 @@ impl PlayspaceMover {
         overlays: &mut OverlayWindowManager<OpenXrOverlayData>,
         app: &mut AppState,
     ) {
+        // Monado forgets the floor when it restarts: put the saved one back once (only into a fresh,
+        // untouched offset, so a moved space is never overwritten)
+        if !self.restored_saved
+            && let Some(monado) = &mut app.monado_state
+        {
+            self.restored_saved = true;
+            let saved = self.playspace_state.openxr_space_center;
+            if saved != Affine3A::IDENTITY
+                && let Ok(cur) = monado.ipc.get_reference_space_offset(ReferenceSpaceType::Stage)
+            {
+                let untouched = cur.position.x.abs() < 1e-4
+                    && cur.position.y.abs() < 1e-4
+                    && cur.position.z.abs() < 1e-4;
+                if untouched {
+                    log::info!("Playspace: saved floor restored");
+                    apply_offset(saved, &mut monado.ipc);
+                }
+            }
+        }
+
+        // gravity on/off from a controller button
+        for pointer in &app.input_state.pointers {
+            if pointer.now.space_gravity && !pointer.before.space_gravity {
+                let on = !app.session.config.space_gravity_enabled;
+                app.session.config.space_gravity_enabled = on;
+                log::info!("Space gravity: {on}");
+                Toast::new(
+                    ToastTopic::System,
+                    Some(Translation::from_raw_text(if on {
+                        "Гравітація простору: увімкнено"
+                    } else {
+                        "Гравітація простору: вимкнено"
+                    })),
+                    Translation::from_raw_text(""),
+                )
+                .with_timeout(2.0)
+                .submit(app);
+                break;
+            }
+        }
+
+        // fix the floor from a controller button: 5 s to put the controller on the floor
+        for pointer in &app.input_state.pointers {
+            if pointer.now.fix_floor && !pointer.before.fix_floor && self.fix_floor_at.is_none() {
+                log::info!("Fix floor in 5 s");
+                self.fix_floor_at = Some(Instant::now() + Duration::from_secs(5));
+                Toast::new(
+                    ToastTopic::System,
+                    Some(Translation::from_raw_text("Підлога через 5 секунд")),
+                    Translation::from_raw_text("Поклади контролер на підлогу"),
+                )
+                .with_timeout(4.0)
+                .submit(app);
+                break;
+            }
+        }
+        if let Some(at) = self.fix_floor_at
+            && Instant::now() >= at
+        {
+            self.fix_floor_at = None;
+            self.fix_floor(app, overlays);
+            Toast::new(
+                ToastTopic::System,
+                Some(Translation::from_raw_text("Підлогу виправлено і запам'ятовано")),
+                Translation::from_raw_text(""),
+            )
+            .with_timeout(3.0)
+            .submit(app);
+        }
+
         let mut snap_degrees = 0.0;
         for pointer in &app.input_state.pointers {
             if pointer.now.snap_turn_left && !pointer.before.snap_turn_left {
@@ -450,6 +530,9 @@ impl PlayspaceMover {
         pose.position.y += delta;
 
         self.playspace_state.openxr_space_center.translation.y = pose.position.y;
+        // remembered: Monado forgets it with every restart
+        let _ =
+            save_playspace_state(&self.playspace_state).log_err("Could not save playspace state");
 
         let _ = monado
             .ipc

@@ -185,6 +185,8 @@ pub(super) struct OpenXrHandSource {
     space_drag: CustomClickAction,
     space_rotate: CustomClickAction,
     space_reset: CustomClickAction,
+    space_gravity: CustomClickAction,
+    fix_floor: CustomClickAction,
     snap_turn_left: CustomClickAction,
     snap_turn_right: CustomClickAction,
     modifier_right: CustomClickAction,
@@ -600,6 +602,16 @@ impl OpenXrPointer {
             .space_reset
             .state(pointer.before.space_reset, xr)?;
 
+        pointer.now.space_gravity = self
+            .source
+            .space_gravity
+            .state(pointer.before.space_gravity, xr)?;
+
+        pointer.now.fix_floor = self
+            .source
+            .fix_floor
+            .state(pointer.before.fix_floor, xr)?;
+
         pointer.now.snap_turn_left = self
             .source
             .snap_turn_left
@@ -645,6 +657,8 @@ impl OpenXrHandSource {
             space_drag: CustomClickAction::new(action_set, "space_drag", side)?,
             space_rotate: CustomClickAction::new(action_set, "space_rotate", side)?,
             space_reset: CustomClickAction::new(action_set, "space_reset", side)?,
+            space_gravity: CustomClickAction::new(action_set, "space_gravity", side)?,
+            fix_floor: CustomClickAction::new(action_set, "fix_floor", side)?,
             snap_turn_left: CustomClickAction::new(action_set, "snap_turn_left", side)?,
             snap_turn_right: CustomClickAction::new(action_set, "snap_turn_right", side)?,
             modifier_right: CustomClickAction::new(action_set, "click_modifier_right", side)?,
@@ -829,6 +843,16 @@ fn suggest_bindings(
             add_custom!(profile.space_reset, space_reset, hands, bindings, instance);
 
             add_custom!(
+                profile.space_gravity,
+                space_gravity,
+                hands,
+                bindings,
+                instance
+            );
+
+            add_custom!(profile.fix_floor, fix_floor, hands, bindings, instance);
+
+            add_custom!(
                 profile.snap_turn_left,
                 snap_turn_left,
                 hands,
@@ -893,6 +917,8 @@ fn suggest_bindings(
         set_threshold_for!(hands, profile.space_drag, space_drag);
         set_threshold_for!(hands, profile.space_rotate, space_rotate);
         set_threshold_for!(hands, profile.space_reset, space_reset);
+        set_threshold_for!(hands, profile.space_gravity, space_gravity);
+        set_threshold_for!(hands, profile.fix_floor, fix_floor);
         set_threshold_for!(hands, profile.snap_turn_left, snap_turn_left);
         set_threshold_for!(hands, profile.snap_turn_right, snap_turn_right);
         set_threshold_for!(hands, profile.click_modifier_right, modifier_right);

@@ -51,6 +51,10 @@ pub struct OpenXrInputProfile {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub space_reset: Option<OpenXrInputAction>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	pub space_gravity: Option<OpenXrInputAction>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub fix_floor: Option<OpenXrInputAction>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub snap_turn_left: Option<OpenXrInputAction>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub snap_turn_right: Option<OpenXrInputAction>,

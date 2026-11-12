@@ -395,6 +395,8 @@ pub struct PointerState {
     pub space_drag: bool,
     pub space_rotate: bool,
     pub space_reset: bool,
+    pub space_gravity: bool,
+    pub fix_floor: bool,
     pub snap_turn_left: bool,
     pub snap_turn_right: bool,
     pub click_modifier_right: bool,
