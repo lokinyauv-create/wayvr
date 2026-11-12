@@ -41,6 +41,29 @@ pub(super) const LEARN_INPUTS: &[&str] = &[
     "squeeze/force",
 ];
 
+/// Live state of the Index controller inputs, to animate the 3D model (trigger, grip, stick, pad, buttons)
+#[derive(Clone, Copy, Default)]
+pub(super) struct HandInputs {
+    pub trigger: f32,
+    pub squeeze: f32,
+    pub stick: [f32; 2],
+    pub stick_click: bool,
+    pub pad: [f32; 2],
+    pub pad_touch: bool,
+    pub a: bool,
+    pub b: bool,
+    pub system: bool,
+}
+
+/// Float and 2D actions per hand, bound only for the Index controllers
+pub(super) struct AnalogActions {
+    side: &'static str,
+    trigger: xr::Action<f32>,
+    squeeze: xr::Action<f32>,
+    stick: xr::Action<Vector2f>,
+    pad: xr::Action<Vector2f>,
+}
+
 /// One boolean action per hand and input, bound only for the Index controllers
 pub(super) struct LearnAction {
     side: &'static str,
@@ -57,6 +80,9 @@ pub(super) struct OpenXrInputSource {
     handsfree_pointer: OpenXrPointer,
     /// the `grip` pose of each real controller in stage space (where a 3D model is drawn)
     pub grip_poses: [Option<Affine3A>; 2],
+    analog: Vec<AnalogActions>,
+    /// what the Index buttons/triggers/sticks do right now, left then right
+    pub hand_inputs: [HandInputs; 2],
 }
 
 pub(super) struct OpenXrPointer {
@@ -223,9 +249,20 @@ impl OpenXrInputSource {
             }
         }
 
+        let mut analog = Vec::new();
+        for side in ["left", "right"] {
+            analog.push(AnalogActions {
+                side,
+                trigger: action_set.create_action::<f32>(&format!("anim_{side}_trigger"), &format!("anim {side} trigger"), &[])?,
+                squeeze: action_set.create_action::<f32>(&format!("anim_{side}_squeeze"), &format!("anim {side} squeeze"), &[])?,
+                stick: action_set.create_action::<Vector2f>(&format!("anim_{side}_stick"), &format!("anim {side} stick"), &[])?,
+                pad: action_set.create_action::<Vector2f>(&format!("anim_{side}_pad"), &format!("anim {side} pad"), &[])?,
+            });
+        }
+
         let mut hands: [&mut OpenXrHandSource; 3] =
             [&mut left_source, &mut right_source, &mut fallback_source];
-        suggest_bindings(&xr.instance, &mut hands, &learn);
+        suggest_bindings(&xr.instance, &mut hands, &learn, &analog);
 
         xr.session.attach_action_sets(&[&action_set])?;
 
@@ -239,6 +276,8 @@ impl OpenXrInputSource {
             ],
             handsfree_pointer: OpenXrPointer::new(xr, fallback_source)?,
             grip_poses: [None, None],
+            analog,
+            hand_inputs: [HandInputs::default(); 2],
         })
     }
 
@@ -325,6 +364,41 @@ impl OpenXrInputSource {
             ptr1.before = ptr1.now;
             ptr1.now = PointerState::default();
             ptr1.tracked = false;
+        }
+
+        for i in 0..2 {
+            let a = &self.analog[i];
+            let pressed = |side: &str, input: &str| {
+                self.learn
+                    .iter()
+                    .find(|l| l.side == side && l.input == input)
+                    .and_then(|l| l.action.state(&xr.session, xr::Path::NULL).ok())
+                    .is_some_and(|st| st.is_active && st.current_state)
+            };
+            let side = a.side;
+            let f = |x: &xr::Action<f32>| {
+                x.state(&xr.session, xr::Path::NULL)
+                    .ok()
+                    .filter(|st| st.is_active)
+                    .map_or(0.0, |st| st.current_state)
+            };
+            let v2 = |x: &xr::Action<Vector2f>| {
+                x.state(&xr.session, xr::Path::NULL)
+                    .ok()
+                    .filter(|st| st.is_active)
+                    .map_or([0.0; 2], |st| [st.current_state.x, st.current_state.y])
+            };
+            self.hand_inputs[i] = HandInputs {
+                trigger: f(&a.trigger),
+                squeeze: f(&a.squeeze),
+                stick: v2(&a.stick),
+                stick_click: pressed(side, "thumbstick/click"),
+                pad: v2(&a.pad),
+                pad_touch: pressed(side, "trackpad/touch"),
+                a: pressed(side, "a/click"),
+                b: pressed(side, "b/click"),
+                system: pressed(side, "system/click"),
+            };
         }
 
         for i in 0..2 {
@@ -833,6 +907,7 @@ fn suggest_bindings(
     instance: &xr::Instance,
     hands: &mut [&mut OpenXrHandSource; 3],
     learn: &[LearnAction],
+    analog: &[AnalogActions],
 ) {
     let profiles = load_xr_input_profiles();
 
@@ -945,6 +1020,21 @@ fn suggest_bindings(
                     let path = format!("/user/hand/{}/input/{}", l.side, l.input);
                     if let Some(p) = to_paths(Some(path.as_str()), instance) {
                         bindings.push(xr::Binding::new(&l.action, p));
+                    }
+                }
+                for a in analog {
+                    let b = |name: &str| to_paths(Some(format!("/user/hand/{}/input/{name}", a.side).as_str()), instance);
+                    if let Some(p) = b("trigger/value") {
+                        bindings.push(xr::Binding::new(&a.trigger, p));
+                    }
+                    if let Some(p) = b("squeeze/value") {
+                        bindings.push(xr::Binding::new(&a.squeeze, p));
+                    }
+                    if let Some(p) = b("thumbstick") {
+                        bindings.push(xr::Binding::new(&a.stick, p));
+                    }
+                    if let Some(p) = b("trackpad") {
+                        bindings.push(xr::Binding::new(&a.pad, p));
                     }
                 }
             }

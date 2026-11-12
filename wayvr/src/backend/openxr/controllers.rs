@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::Context;
-use glam::{Affine3A, Mat4, Vec4};
+use glam::{Affine3A, EulerRot, Mat3, Mat4, Quat, Vec3, Vec4};
 use openxr as xr;
 use smallvec::smallvec;
 use vulkano::{
@@ -50,6 +50,7 @@ use crate::{
     backend::openxr::{
         controller_mesh::{self, MeshData, MeshVertex},
         helpers::posef_to_transform,
+        input::HandInputs,
         swapchain::{SwapchainOpts, WlxSwapchain, create_swapchain},
         XrState,
     },
@@ -126,17 +127,96 @@ const DEPTH_FORMAT: Format = Format::D32_SFLOAT;
 const NEAR: f32 = 0.03;
 const FAR: f32 = 20.0;
 
+/// Which input drives a moving part
+#[derive(Clone, Copy)]
+enum Src {
+    Trigger,
+    Squeeze,
+    A,
+    B,
+    System,
+}
+
+/// How a part of the model moves (read from the SteamVR model's .json), all in the model's own frame
+#[derive(Clone)]
+enum Anim {
+    Fixed,
+    /// turns around `pivot` by `deg` degrees at full value
+    Rotate { pivot: Vec3, axis: Vec3, deg: f32, src: Src },
+    /// slides along `axis` by `dist` meters at full value
+    Slide { axis: Vec3, dist: f32, src: Src },
+    /// thumbstick: tilts around `center` in the frame `frame`, `tilt` degrees at the edge
+    Stick { center: Vec3, frame: Quat, tilt: f32, press: Vec3 },
+    /// finger dot of the trackpad: shown while touched, moves with the finger
+    Pad { frame: Quat, tx: f32, ty: f32 },
+}
+
+impl Anim {
+    fn value(src: Src, inp: &HandInputs) -> f32 {
+        match src {
+            Src::Trigger => inp.trigger,
+            Src::Squeeze => inp.squeeze,
+            Src::A => f32::from(inp.a),
+            Src::B => f32::from(inp.b),
+            Src::System => f32::from(inp.system),
+        }
+    }
+
+    /// Transform of the part inside the model; `None` = hidden
+    fn local(&self, inp: &HandInputs) -> Option<Mat4> {
+        Some(match self {
+            Self::Fixed => Mat4::IDENTITY,
+            Self::Rotate { pivot, axis, deg, src } => {
+                let v = Self::value(*src, inp).clamp(0.0, 1.0);
+                Mat4::from_translation(*pivot)
+                    * Mat4::from_axis_angle(axis.normalize_or_zero(), (deg * v).to_radians())
+                    * Mat4::from_translation(-*pivot)
+            }
+            Self::Slide { axis, dist, src } => {
+                let v = Self::value(*src, inp).clamp(0.0, 1.0);
+                Mat4::from_translation(axis.normalize_or_zero() * (*dist * v))
+            }
+            Self::Stick { center, frame, tilt, press } => {
+                let x = inp.stick[0].clamp(-1.0, 1.0);
+                let y = inp.stick[1].clamp(-1.0, 1.0);
+                // the frame's Y runs back along the top face, X to the right, Z into the body
+                let tilt_q = Quat::from_rotation_y((-tilt * x).to_radians())
+                    * Quat::from_rotation_x((-tilt * y).to_radians());
+                let rot = *frame * tilt_q * frame.inverse();
+                let push = if inp.stick_click { *press * 1.5 } else { Vec3::ZERO };
+                Mat4::from_translation(*center + push)
+                    * Mat4::from_quat(rot)
+                    * Mat4::from_translation(-*center)
+            }
+            Self::Pad { frame, tx, ty } => {
+                if !inp.pad_touch {
+                    return None;
+                }
+                let d = *frame * Vec3::new(inp.pad[0].clamp(-1.0, 1.0) * tx, 0.0, -inp.pad[1].clamp(-1.0, 1.0) * ty);
+                Mat4::from_translation(d)
+            }
+        })
+    }
+}
+
 struct HandGpu {
     verts: Subbuffer<[MeshVertex]>,
     indices: Subbuffer<[u32]>,
     index_count: u32,
     texture_set: Arc<DescriptorSet>,
     color: [f32; 4],
+    anim: Anim,
+}
+
+/// One controller: parts (a user model has one fixed part) and the offset of the model from the pose
+struct Hand {
+    base: Mat4,
+    parts: Vec<HandGpu>,
 }
 
 struct LoadedModel {
     id: String,
-    hands: [Option<HandGpu>; 2],
+    hands: [Option<Hand>; 2],
     use_aim: bool,
 }
 
@@ -275,14 +355,7 @@ impl ControllerRenderer {
             .cloned()
     }
 
-    fn upload(&self, app: &AppState, mesh: &MeshData) -> anyhow::Result<HandGpu> {
-        let verts = app
-            .gfx
-            .new_buffer(BufferUsage::VERTEX_BUFFER, mesh.verts.iter())?;
-        let indices = app
-            .gfx
-            .new_buffer(BufferUsage::INDEX_BUFFER, mesh.indices.iter())?;
-
+    fn texture_set(&self, app: &AppState, mesh: &MeshData) -> anyhow::Result<Arc<DescriptorSet>> {
         let view = if let Some(t) = &mesh.texture {
             let mut cmd = app.gfx.create_xfer_command_buffer(CommandBufferUsage::OneTimeSubmit)?;
             let img = cmd.upload_image(t.width, t.height, Format::R8G8B8A8_SRGB, &t.rgba)?;
@@ -291,42 +364,101 @@ impl ControllerRenderer {
         } else {
             self.white.clone()
         };
-        let set = DescriptorSet::new(
+        Ok(DescriptorSet::new(
             app.gfx.descriptor_set_allocator.clone(),
             self.layout.set_layouts()[0].clone(),
-            [WriteDescriptorSet::image_view_sampler(
-                0,
-                view,
-                self.sampler.clone(),
-            )],
+            [WriteDescriptorSet::image_view_sampler(0, view, self.sampler.clone())],
             [],
-        )?;
+        )?)
+    }
+
+    fn upload(&self, app: &AppState, mesh: &MeshData) -> anyhow::Result<HandGpu> {
+        let set = self.texture_set(app, mesh)?;
+        self.upload_with(app, mesh, set, Anim::Fixed)
+    }
+
+    fn upload_with(
+        &self,
+        app: &AppState,
+        mesh: &MeshData,
+        set: Arc<DescriptorSet>,
+        anim: Anim,
+    ) -> anyhow::Result<HandGpu> {
+        let verts = app
+            .gfx
+            .new_buffer(BufferUsage::VERTEX_BUFFER, mesh.verts.iter())?;
+        let indices = app
+            .gfx
+            .new_buffer(BufferUsage::INDEX_BUFFER, mesh.indices.iter())?;
+
         Ok(HandGpu {
             verts,
             indices,
             index_count: mesh.indices.len() as u32,
             texture_set: set,
             color: mesh.color,
+            anim,
+        })
+    }
+
+    /// The Index controller assembled from SteamVR's separate parts, so the trigger, grip,
+    /// stick, trackpad and buttons can move like in SteamVR
+    fn load_index_hand(&self, app: &AppState, dir: &std::path::Path, side: &str) -> anyhow::Result<Hand> {
+        let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+            dir.join(format!("valve_controller_knu_1_0_{side}.json")),
+        )?)?;
+        let comps = &json["components"];
+        let texture = format!("valve_controller_knu_1_0_{side}_diff.png");
+
+        // (component, file) of the parts that are drawn
+        let parts = [
+            ("body", "body.obj"),
+            ("trackpad", "trackpad.obj"),
+            ("trigger", "trigger.obj"),
+            ("squeeze", "gripsqueeze.obj"),
+            ("thumbstick", "thumbstick.obj"),
+            ("button_a", "button_a.obj"),
+            ("button_b", "button_b.obj"),
+            ("sys_button", "button_system.obj"),
+            ("trackpad_touch", "trackpad_touch.obj"),
+        ];
+        let mut set: Option<Arc<DescriptorSet>> = None;
+        let mut out = Vec::new();
+        for (name, file) in parts {
+            let spec = HandSpec {
+                model: file.to_string(),
+                texture: if set.is_none() { Some(texture.clone()) } else { None },
+                scale: 1.0,
+                position: [0.0; 3],
+                rotation: [0.0; 3],
+                color: None,
+            };
+            let mesh = controller_mesh::load_hand(dir, &spec, false)?;
+            let shared = match &set {
+                Some(s) => s.clone(),
+                None => {
+                    let s = self.texture_set(app, &mesh)?;
+                    set = Some(s.clone());
+                    s
+                }
+            };
+            let anim = parse_anim(&comps[name]);
+            out.push(self.upload_with(app, &mesh, shared, anim)?);
+        }
+        Ok(Hand {
+            base: Mat4::from_translation(Vec3::from(INDEX_OFFSET_POSITION)),
+            parts: out,
         })
     }
 
     fn load_model(&self, app: &AppState, entry: &ModelEntry) -> anyhow::Result<LoadedModel> {
-        let mut hands: [Option<HandGpu>; 2] = [None, None];
+        let mut hands: [Option<Hand>; 2] = [None, None];
         let mut use_aim = false;
 
         if entry.id == BUILTIN_INDEX_ID && entry.dir.is_none() {
             let (left, right) = models::find_steamvr_index_dirs().context("SteamVR Index models not found")?;
             for (i, (dir, side)) in [(left, "left"), (right, "right")].into_iter().enumerate() {
-                let spec = HandSpec {
-                    model: format!("valve_controller_knu_1_0_{side}.obj"),
-                    texture: Some(format!("valve_controller_knu_1_0_{side}_diff.png")),
-                    scale: 1.0,
-                    position: INDEX_OFFSET_POSITION,
-                    rotation: [0.0; 3],
-                    color: None,
-                };
-                let mesh = controller_mesh::load_hand(&dir, &spec, false)?;
-                hands[i] = Some(self.upload(app, &mesh)?);
+                hands[i] = Some(self.load_index_hand(app, &dir, side)?);
             }
         } else {
             let dir = entry.dir.as_ref().context("model folder")?;
@@ -335,7 +467,7 @@ impl ControllerRenderer {
             for (i, spec) in [&manifest.left, &manifest.right].into_iter().enumerate() {
                 if let Some(spec) = spec {
                     let mesh = controller_mesh::load_hand(dir, spec, false)?;
-                    hands[i] = Some(self.upload(app, &mesh)?);
+                    hands[i] = Some(Hand { base: Mat4::IDENTITY, parts: vec![self.upload(app, &mesh)?] });
                 }
             }
             if manifest.mirror_left_from_right
@@ -343,7 +475,7 @@ impl ControllerRenderer {
                 && let Some(spec) = &manifest.right
             {
                 let mesh = controller_mesh::load_hand(dir, spec, true)?;
-                hands[0] = Some(self.upload(app, &mesh)?);
+                hands[0] = Some(Hand { base: Mat4::IDENTITY, parts: vec![self.upload(app, &mesh)?] });
             }
         }
         if hands.iter().all(Option::is_none) {
@@ -391,6 +523,7 @@ impl ControllerRenderer {
         xr: &XrState,
         views: &[xr::View],
         grip_poses: &[Option<Affine3A>; 2],
+        inputs: &[HandInputs; 2],
         futures: &mut GpuFutures,
     ) {
         self.drawn = false;
@@ -422,7 +555,7 @@ impl ControllerRenderer {
             }
         }
 
-        if let Err(e) = self.render_inner(app, xr, views, grip_poses, futures) {
+        if let Err(e) = self.render_inner(app, xr, views, grip_poses, inputs, futures) {
             log::error!("Controller models are switched off: {e:#}");
             self.broken = true;
             if let Some(sc) = self.swapchain.as_mut() {
@@ -437,6 +570,7 @@ impl ControllerRenderer {
         xr: &XrState,
         views: &[xr::View],
         grip_poses: &[Option<Affine3A>; 2],
+        inputs: &[HandInputs; 2],
         futures: &mut GpuFutures,
     ) -> anyhow::Result<()> {
         let model = self.model.as_ref().context("no model")?;
@@ -503,30 +637,36 @@ impl ControllerRenderer {
                     )?
                     .bind_pipeline_graphics(self.pipeline.clone())?;
 
-                for (hand, pose) in model.hands.iter().zip(poses.iter()) {
+                for ((hand, pose), inp) in model.hands.iter().zip(poses.iter()).zip(inputs.iter()) {
                     let (Some(hand), Some(pose)) = (hand, pose) else {
                         continue;
                     };
-                    let mvp = proj * view_m * Mat4::from(*pose);
-                    let r = pose.matrix3;
-                    let push = Push {
-                        mvp: mvp.to_cols_array_2d(),
-                        rot0: Vec4::from((r.x_axis, 0.0)).to_array(),
-                        rot1: Vec4::from((r.y_axis, 0.0)).to_array(),
-                        rot2: Vec4::from((r.z_axis, 0.0)).to_array(),
-                        color: hand.color,
-                    };
-                    cmd.command_buffer
-                        .bind_descriptor_sets(
-                            PipelineBindPoint::Graphics,
-                            self.layout.clone(),
-                            0,
-                            vec![hand.texture_set.clone()],
-                        )?
-                        .push_constants(self.layout.clone(), 0, push)?
-                        .bind_vertex_buffers(0, hand.verts.clone())?
-                        .bind_index_buffer(hand.indices.clone())?
-                        .draw_indexed(hand.index_count, 1, 0, 0, 0)?;
+                    for part in &hand.parts {
+                        let Some(local) = part.anim.local(inp) else {
+                            continue;
+                        };
+                        let world = Mat4::from(*pose) * hand.base * local;
+                        let mvp = proj * view_m * world;
+                        let r = Mat3::from_mat4(world);
+                        let push = Push {
+                            mvp: mvp.to_cols_array_2d(),
+                            rot0: Vec4::from((r.x_axis, 0.0)).to_array(),
+                            rot1: Vec4::from((r.y_axis, 0.0)).to_array(),
+                            rot2: Vec4::from((r.z_axis, 0.0)).to_array(),
+                            color: part.color,
+                        };
+                        cmd.command_buffer
+                            .bind_descriptor_sets(
+                                PipelineBindPoint::Graphics,
+                                self.layout.clone(),
+                                0,
+                                vec![part.texture_set.clone()],
+                            )?
+                            .push_constants(self.layout.clone(), 0, push)?
+                            .bind_vertex_buffers(0, part.verts.clone())?
+                            .bind_index_buffer(part.indices.clone())?
+                            .draw_indexed(part.index_count, 1, 0, 0, 0)?;
+                    }
                 }
             }
             cmd.command_buffer.end_rendering()?;
@@ -587,4 +727,61 @@ fn projection(fov: &xr::Fovf) -> Mat4 {
         Vec4::new((r + l) / (r - l), -(u + d) / (u - d), a, -1.0),
         Vec4::new(0.0, 0.0, b, 0.0),
     )
+}
+
+fn v3(v: &serde_json::Value) -> Vec3 {
+    let f = |i: usize| v[i].as_f64().unwrap_or(0.0) as f32;
+    Vec3::new(f(0), f(1), f(2))
+}
+
+fn euler(v: &serde_json::Value) -> Quat {
+    let r = v3(v);
+    Quat::from_euler(EulerRot::ZYX, r.z.to_radians(), r.y.to_radians(), r.x.to_radians())
+}
+
+fn src_of(path: &str) -> Option<Src> {
+    Some(match path {
+        "/input/trigger" => Src::Trigger,
+        "/input/grip" => Src::Squeeze,
+        "/input/a/click" => Src::A,
+        "/input/b/click" => Src::B,
+        "/input/system/click" => Src::System,
+        _ => return None,
+    })
+}
+
+/// Reads the `motion` of a component of SteamVR's render model description
+fn parse_anim(comp: &serde_json::Value) -> Anim {
+    let m = &comp["motion"];
+    let end = |k: &str| m["value_mapping"][1].as_f64().unwrap_or(0.0) as f32 * if k.is_empty() { 1.0 } else { 1.0 };
+    match m["type"].as_str() {
+        Some("rotate") => {
+            let path = m["trigger_path"].as_str().unwrap_or("");
+            match src_of(path) {
+                Some(src) => Anim::Rotate { pivot: v3(&m["pivot"]), axis: v3(&m["axis"]), deg: end(""), src },
+                None => Anim::Fixed, // the trackpad scroll wheel is not drawn
+            }
+        }
+        Some("translate") => {
+            let path = m["pressed_path"].as_str().or(m["component_path"].as_str()).unwrap_or("");
+            match src_of(path) {
+                // grip: the file says -18 (units of 0.2 mm); buttons give meters
+                Some(Src::Squeeze) => Anim::Slide { axis: v3(&m["axis"]), dist: end("") * 0.0002, src: Src::Squeeze },
+                Some(src) => Anim::Slide { axis: v3(&m["axis"]), dist: end(""), src },
+                None => Anim::Fixed,
+            }
+        }
+        Some("joystick") => Anim::Stick {
+            center: v3(&m["center"]),
+            frame: euler(&comp["component_local"]["rotate_xyz"]),
+            tilt: m["joystick_rotation_x"][0].as_f64().unwrap_or(18.0) as f32,
+            press: v3(&m["press_translate"]) * 1.0,
+        },
+        Some("trackpad") if m["center"].is_array() => Anim::Pad {
+            frame: euler(&m["rotate_xyz"]),
+            tx: m["touch_translate_x"][1].as_f64().unwrap_or(0.009) as f32,
+            ty: m["touch_translate_y"][0].as_f64().unwrap_or(0.015) as f32,
+        },
+        _ => Anim::Fixed,
+    }
 }

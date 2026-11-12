@@ -90,5 +90,5 @@ Write an `.obj` (`v`, `vt`, `vn`, `f v/vt/vn`) and a PNG, then a `manifest.json`
 
 Id `valve-index`. It reads `valve_controller_knu_1_0_{left,right}.obj` and `..._diff.png` from
 `<Steam>/steamapps/common/SteamVR/drivers/indexcontroller/resources/rendermodels/` and is only listed when
-SteamVR is installed (the files belong to Valve and are not part of WayVR). Its offset from the OpenXR
+SteamVR is installed (the files belong to Valve and are not part of WayVR). It is animated like in SteamVR: trigger, grip, thumbstick, trackpad touch, A, B and system buttons move. User models are static for now. Its offset from the OpenXR
 grip pose is `INDEX_OFFSET_POSITION` in `wlx-common/src/controller_models.rs`.

@@ -443,7 +443,14 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             .values()
             .any(|o| o.data.cur_visible && *o.config.name != *WATCH_NAME);
         if show_controllers && let Some(c) = controllers.as_mut() {
-            c.render(&app, &xr_state, &views, &input_source.grip_poses, &mut futures);
+            c.render(
+                &app,
+                &xr_state,
+                &views,
+                &input_source.grip_poses,
+                &input_source.hand_inputs,
+                &mut futures,
+            );
         }
         futures.wait()?;
         if let Some(c) = controllers.as_mut() {
@@ -464,6 +471,8 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             }
         }
 
+        // the controller models go just under the watch, so a watch on the wrist is never covered
+        let mut watch_key: Option<f32> = None;
         for o in overlays.values_mut() {
             if !o.data.cur_visible {
                 continue;
@@ -477,6 +486,9 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                 o.data.swapchain.as_mut().unwrap().ensure_image_released()?;
                 continue;
             }
+            if *o.config.name == *WATCH_NAME {
+                watch_key = Some(dist_sq);
+            }
             for layer in o.present(&xr_state)? {
                 layers.push((dist_sq, layer));
             }
@@ -489,7 +501,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         };
         if let Some(cv) = controller_views.as_ref() {
             layers.push((
-                0.5,
+                watch_key.map_or(0.5, |k| k + 0.001),
                 CompositionLayer::Projection(
                     xr::CompositionLayerProjection::new()
                         .layer_flags(xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA)
