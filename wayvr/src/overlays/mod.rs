@@ -9,3 +9,5 @@ pub mod toast;
 pub mod trackers;
 pub mod watch;
 pub mod wayvr;
+#[cfg(feature = "whisper")]
+pub mod whisper;

@@ -1,5 +1,6 @@
 use crate::{
 	frontend::{FrontendTask, FrontendTasks},
+	tab::TabType,
 	util::popup_manager::{MountPopupOnceParams, PopupHolder},
 	views::{ViewTrait, ViewUpdateParams},
 };
@@ -54,8 +55,8 @@ impl ViewTrait for View {
 					globals.palette = new_palette;
 					par.general_config.color_palette = profile.into();
 					par.layout.tasks.push(LayoutTask::RefreshPalette);
-					// rebuild the settings page with the new colors
-					self.frontend_tasks.push(FrontendTask::MountSettings);
+					// this works because LookAndFeel is the first tab
+					self.frontend_tasks.push(FrontendTask::SetTab(TabType::Settings));
 					par.config_change_kind.replace(ConfigChangeKind::WguiColorPaletteChange);
 					if let Some(c) = self.on_close_request.take() {
 						c();

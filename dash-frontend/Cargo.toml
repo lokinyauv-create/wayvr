@@ -8,7 +8,8 @@ authors = ["galister", "oo8dev"]
 repository = "https://github.com/wlx-team/wayvr"
 
 [dependencies]
-wgui = { path = "../wgui/", default-features = false }  # no video: only the removed welcome tab used it
+wayvr-ipc = { path = "../wayvr-ipc", default-features = false }
+wgui = { path = "../wgui/" }
 wlx-common = { path = "../wlx-common" }
 
 anyhow.workspace = true
@@ -18,6 +19,16 @@ log.workspace = true
 rust-embed.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
+smol = { workspace = true }
 strum.workspace = true
+uuid.workspace = true
 xdg.workspace = true
 
+keyvalues-parser = "0.2.4"
+lz4_flex = { version = "0.13.1", features = ["frame"] }
+ureq = "3.3.0"
+rand = "0.10.2"
+
+[features]
+default = ["monado"]
+monado = []
