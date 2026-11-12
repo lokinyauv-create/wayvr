@@ -765,8 +765,8 @@ fn parse_anim(comp: &serde_json::Value) -> Anim {
         Some("translate") => {
             let path = m["pressed_path"].as_str().or(m["component_path"].as_str()).unwrap_or("");
             match src_of(path) {
-                // grip: the file says -18 (units of 0.2 mm); buttons give meters
-                Some(Src::Squeeze) => Anim::Slide { axis: v3(&m["axis"]), dist: end("") * 0.0002, src: Src::Squeeze },
+                // grip: the file says -18 (about 1 mm in all); buttons give meters
+                Some(Src::Squeeze) => Anim::Slide { axis: v3(&m["axis"]), dist: end("") * 0.00006, src: Src::Squeeze },
                 Some(src) => Anim::Slide { axis: v3(&m["axis"]), dist: end(""), src },
                 None => Anim::Fixed,
             }
