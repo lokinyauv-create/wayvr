@@ -532,7 +532,9 @@ mod ping {
             || ip == "*")
     }
 
-    /// Ping of one game: its UDP server (ICMP), else the round trip time of its TCP connections
+    /// Ping of one game: ICMP to its UDP server. Many game servers do not answer ICMP and a UDP
+    /// game's real ping cannot be seen from outside, so then there is no number (a wrong one,
+    /// such as the round trip of an unrelated connection, would only mislead).
     fn game_ping(pid: u32) -> i32 {
         let Ok(out) = Command::new("ss")
             .args(["-tunpiH"])
@@ -545,27 +547,14 @@ mod ping {
         let needle = format!("pid={pid},");
 
         let mut udp_peers: Vec<String> = Vec::new();
-        let mut tcp_rtt_min: Option<f32> = None;
-        let mut current: Option<(bool, bool)> = None; // (is_udp, belongs to the game)
         for line in text.lines() {
-            if line.starts_with("udp") || line.starts_with("tcp") {
-                let cols: Vec<&str> = line.split_whitespace().collect();
-                let mine = line.contains(&needle);
-                let peer = cols.get(5).copied().unwrap_or("*");
-                let peer_ip = peer.rsplit_once(':').map_or(peer, |(ip, _)| ip).trim_matches(['[', ']']);
-                let useful = mine && is_public(peer_ip);
-                if useful && line.starts_with("udp") && !udp_peers.iter().any(|p| p == peer_ip) {
-                    udp_peers.push(peer_ip.to_string());
-                }
-                current = Some((line.starts_with("udp"), useful));
-            } else if let Some((false, true)) = current
-                && let Some(rtt) = line
-                    .split_whitespace()
-                    .find_map(|w| w.strip_prefix("rtt:"))
-                    .and_then(|r| r.split('/').next())
-                    .and_then(|r| r.parse::<f32>().ok())
-            {
-                tcp_rtt_min = Some(tcp_rtt_min.map_or(rtt, |m: f32| m.min(rtt)));
+            if !line.starts_with("udp") || !line.contains(&needle) {
+                continue;
+            }
+            let peer = line.split_whitespace().nth(5).unwrap_or("*");
+            let peer_ip = peer.rsplit_once(':').map_or(peer, |(ip, _)| ip).trim_matches(['[', ']']);
+            if is_public(peer_ip) && !udp_peers.iter().any(|p| p == peer_ip) {
+                udp_peers.push(peer_ip.to_string());
             }
         }
 
@@ -575,14 +564,14 @@ mod ping {
                 return ms;
             }
         }
-        tcp_rtt_min.map_or(-1, |ms| ms.round() as i32)
+        -1
     }
 
     pub fn on_tick(common: &mut event::CallbackDataCommon, data: &mut event::CallbackData) {
         let label = data.obj.get_as_mut::<WidgetLabel>().unwrap();
         let ms = LAST_MS.load(Ordering::Relaxed);
         let (text, color) = if ms < 0 {
-            ("пінг —".to_string(), drawing::Color::new(0.69, 0.38, 0.38, 1.))
+            ("пінг —".to_string(), drawing::Color::new(0.60, 0.60, 0.62, 1.))
         } else if ms <= 60 {
             (format!("пінг {ms} мс"), drawing::Color::new(0.55, 0.84, 0.79, 1.))
         } else if ms <= 120 {
