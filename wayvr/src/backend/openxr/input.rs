@@ -940,7 +940,31 @@ fn suggest_bindings(
                 }
             }
             add_custom_lr!(profile.haptic, haptics, hands, bindings, instance);
-            add_custom_lr!(profile.scroll, scroll, hands, bindings, instance);
+            // the scroll action is 2D: it must be bound to the whole stick/pad (".../thumbstick"),
+            // not to one of its axes (".../thumbstick/y"), or the runtime ignores the binding
+            if let Some(action) = profile.scroll.as_ref() {
+                for i in 0..3 {
+                    let spec = match i {
+                        0 => action.left.as_ref(),
+                        1 => action.right.as_ref(),
+                        _ => action.handsfree.as_ref(),
+                    };
+                    let Some(spec) = spec else { continue };
+                    let list: Vec<&String> = match spec {
+                        OneOrMany::One(s) => vec![s],
+                        OneOrMany::Many(v) => v.iter().collect(),
+                    };
+                    for s in list {
+                        let path = s
+                            .strip_suffix("/x")
+                            .or_else(|| s.strip_suffix("/y"))
+                            .unwrap_or(s.as_str());
+                        if let Some(p) = to_paths(Some(path), instance) {
+                            bindings.push(xr::Binding::new(&hands[i].scroll, p));
+                        }
+                    }
+                }
+            }
 
             add_custom!(profile.click, click, hands, bindings, instance);
 
