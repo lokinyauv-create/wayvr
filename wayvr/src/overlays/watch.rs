@@ -81,6 +81,13 @@ fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'static str,
             "Підлога",
             "Поклади контролер на підлогу і натисни: підлога стане на місце",
         ),
+        "whisper" => (
+            "btn_whisper",
+            "::OverlayToggle whisper",
+            "@/icons/mic.svg",
+            "Голос",
+            "Голосове введення: затисни мікрофон, говори, відпусти — текст з'явиться (Whisper)",
+        ),
         _ => return None,
     })
 }

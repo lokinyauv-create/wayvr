@@ -27,6 +27,7 @@ use crate::{
 
 mod macros;
 mod tab_look_and_feel;
+mod tab_headset;
 mod tab_watch_buttons;
 
 #[derive(Clone)]
@@ -49,6 +50,7 @@ pub struct TabSettings<T> {
 	context_menu: ContextMenu,
 	look_and_feel: Option<tab_look_and_feel::State>,
 	watch_buttons: Option<tab_watch_buttons::State>,
+	headset: Option<tab_headset::State>,
 
 	tasks: Tasks<Task>,
 	marker: PhantomData<T>,
@@ -88,6 +90,7 @@ impl<T> TabSettings<T> {
 			id_parent: root,
 			frontend_tasks: &frontend.tasks,
 		})?;
+		let headset = tab_headset::State::mount(&mut mp, root)?;
 		let watch_buttons = tab_watch_buttons::State::mount(&mut mp, root)?;
 
 		Ok(Self {
@@ -97,6 +100,7 @@ impl<T> TabSettings<T> {
 			context_menu: ContextMenu::default(),
 			look_and_feel: Some(look_and_feel),
 			watch_buttons: Some(watch_buttons),
+			headset: Some(headset),
 		})
 	}
 
@@ -114,6 +118,11 @@ impl<T> TabSettings<T> {
 			if let Some(kind) = config_change_kind {
 				frontend.interface.config_changed(data, kind);
 			}
+		}
+
+		if let Some(tab) = &mut self.headset {
+			let globals = frontend.layout.state.globals.clone();
+			tab.update(&mut frontend.layout, &mut self.state, &doc_params(&globals))?;
 		}
 
 		if let Some(tab) = &mut self.watch_buttons {

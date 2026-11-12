@@ -62,6 +62,13 @@
     </Button>
   </template>
 
+  <!-- a choice in "Шолом": the chosen one has a bright frame -->
+  <template name="ChoiceButton">
+    <Button id="${id}" height="40" padding="10" round="10" border="3" color="${color}" border_color="${border}">
+      <label text="${text}" size="16" weight="bold" color="${text_color}" />
+    </Button>
+  </template>
+
   <!-- miniature of the watch as it looks on the wrist: clock and frame rate on top, the buttons below -->
   <template name="WatchPreview">
     <rectangle id="${id}" flex_direction="column" gap="8" padding="10" round="14" border="2"
