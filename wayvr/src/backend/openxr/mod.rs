@@ -35,6 +35,8 @@ use crate::{
 };
 
 mod blocker;
+mod controller_mesh;
+mod controllers;
 mod helpers;
 mod input;
 mod lines;
@@ -94,6 +96,20 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
     let mut overlays = OverlayWindowManager::<OpenXrOverlayData>::new(&mut app, args.headless)?;
     let mut lines = LinePool::new(&app)?;
+    // size of one eye of the controller-model layer: what the runtime recommends
+    let controller_extent = xr_instance
+        .enumerate_view_configuration_views(system, VIEW_TYPE)
+        .ok()
+        .and_then(|v| v.first().copied())
+        .map_or([1440, 1600], |v| {
+            [
+                v.recommended_image_rect_width.clamp(512, 2400),
+                v.recommended_image_rect_height.clamp(512, 2400),
+            ]
+        });
+    let mut controllers = controllers::ControllerRenderer::new(&app, controller_extent)
+        .map_err(|e| log::error!("Controller models are off: {e:#}"))
+        .ok();
     let mut current_lines = Vec::with_capacity(2);
 
     let mut delete_queue = vec![];
@@ -421,7 +437,18 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         }
 
         lines.render(&app, &mut futures)?;
+
+        // 3D controller models: only while some screen (not just the watch) is shown
+        let show_controllers = overlays
+            .values()
+            .any(|o| o.data.cur_visible && *o.config.name != *WATCH_NAME);
+        if show_controllers && let Some(c) = controllers.as_mut() {
+            c.render(&app, &xr_state, &views, &input_source.grip_poses, &mut futures);
+        }
         futures.wait()?;
+        if let Some(c) = controllers.as_mut() {
+            c.release()?;
+        }
         // End rendering
 
         if let Some(monado_state) = &mut app.monado_state {
@@ -455,6 +482,23 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             }
         }
 
+        let controller_views = if show_controllers {
+            controllers.as_ref().and_then(|c| c.layer_views(&views))
+        } else {
+            None
+        };
+        if let Some(cv) = controller_views.as_ref() {
+            layers.push((
+                0.5,
+                CompositionLayer::Projection(
+                    xr::CompositionLayerProjection::new()
+                        .layer_flags(xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA)
+                        .space(&xr_state.stage)
+                        .views(cv),
+                ),
+            ));
+        }
+
         for layer in lines.present(&xr_state)? {
             layers.push((0.0, layer));
         }
@@ -467,6 +511,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             .iter()
             .map(|f| match f.1 {
                 CompositionLayer::Quad(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
+                CompositionLayer::Projection(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
                 CompositionLayer::Cylinder(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
                 CompositionLayer::Equirect2(ref l) => l as &xr::CompositionLayerBase<xr::Vulkan>,
             })
@@ -547,6 +592,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 }
 
 pub(super) enum CompositionLayer<'a> {
+    Projection(xr::CompositionLayerProjection<'a, xr::Vulkan>),
     Quad(xr::CompositionLayerQuad<'a, xr::Vulkan>),
     Cylinder(xr::CompositionLayerCylinderKHR<'a, xr::Vulkan>),
     Equirect2(xr::CompositionLayerEquirect2KHR<'a, xr::Vulkan>),

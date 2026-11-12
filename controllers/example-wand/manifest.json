@@ -1,0 +1,14 @@
+{
+  "name": "Example wand",
+  "author": "Claude (AI) for WayVR",
+  "description": "Template: a simple wand. Copy this folder, rename it and put your own model and texture in it.",
+  "pose": "grip",
+  "right": {
+    "model": "wand.obj",
+    "texture": "wand.png",
+    "scale": 1.0,
+    "position": [0.0, 0.0, 0.0],
+    "rotation": [0.0, 0.0, 0.0]
+  },
+  "mirror_left_from_right": true
+}

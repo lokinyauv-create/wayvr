@@ -55,11 +55,14 @@ pub(super) struct OpenXrInputSource {
     action_set: xr::ActionSet,
     pointers: [OpenXrPointer; 2],
     handsfree_pointer: OpenXrPointer,
+    /// the `grip` pose of each real controller in stage space (where a 3D model is drawn)
+    pub grip_poses: [Option<Affine3A>; 2],
 }
 
 pub(super) struct OpenXrPointer {
     source: OpenXrHandSource,
     space: xr::Space,
+    grip_space: xr::Space,
 }
 
 pub struct MultiClickHandler<const COUNT: usize> {
@@ -177,6 +180,7 @@ impl CustomClickAction {
 
 pub(super) struct OpenXrHandSource {
     pose: xr::Action<xr::Posef>,
+    grip: xr::Action<xr::Posef>,
     click: CustomClickAction,
     grab: CustomClickAction,
     alt_click: CustomClickAction,
@@ -234,6 +238,7 @@ impl OpenXrInputSource {
                 OpenXrPointer::new(xr, right_source)?,
             ],
             handsfree_pointer: OpenXrPointer::new(xr, fallback_source)?,
+            grip_poses: [None, None],
         })
     }
 
@@ -320,6 +325,23 @@ impl OpenXrInputSource {
             ptr1.before = ptr1.now;
             ptr1.now = PointerState::default();
             ptr1.tracked = false;
+        }
+
+        for i in 0..2 {
+            self.grip_poses[i] = match self.pointers[i]
+                .grip_space
+                .locate(&xr.stage, xr.predicted_display_time)
+            {
+                Ok(loc)
+                    if loc.location_flags.contains(
+                        xr::SpaceLocationFlags::ORIENTATION_VALID
+                            | xr::SpaceLocationFlags::POSITION_VALID,
+                    ) =>
+                {
+                    Some(posef_to_transform(&loc.pose))
+                }
+                _ => None,
+            };
         }
 
         if !any_tracked {
@@ -425,7 +447,15 @@ impl OpenXrPointer {
             .pose
             .create_space(&xr.session, xr::Path::NULL, xr::Posef::IDENTITY)?;
 
-        Ok(Self { source, space })
+        let grip_space = source
+            .grip
+            .create_space(&xr.session, xr::Path::NULL, xr::Posef::IDENTITY)?;
+
+        Ok(Self {
+            source,
+            space,
+            grip_space,
+        })
     }
 
     pub(super) fn update_handsfree(
@@ -635,6 +665,12 @@ impl OpenXrHandSource {
             &[],
         )?;
 
+        let action_grip = action_set.create_action::<xr::Posef>(
+            &format!("{side}_grip"),
+            &format!("{side} grip pose"),
+            &[],
+        )?;
+
         let action_scroll = action_set.create_action::<Vector2f>(
             &format!("{side}_scroll"),
             &format!("{side} hand scroll"),
@@ -648,6 +684,7 @@ impl OpenXrHandSource {
 
         Ok(Self {
             pose: action_pose,
+            grip: action_grip,
             click: CustomClickAction::new(action_set, "click", side)?,
             grab: CustomClickAction::new(action_set, "grab", side)?,
             scroll: action_scroll,
@@ -810,7 +847,23 @@ fn suggest_bindings(
         {
             let mut bindings: Vec<xr::Binding> = vec![];
 
+            let has_hands = profile
+                .pose
+                .as_ref()
+                .is_some_and(|p| p.left.is_some() || p.right.is_some());
             add_custom_lr!(profile.pose, pose, hands, bindings, instance);
+
+            // grip pose of both hands: the 3D controller models are drawn at it
+            // (only profiles that have hand poses at all: the eye-gaze one has no grip)
+            for (i, side) in ["left", "right"].into_iter().enumerate() {
+                if !has_hands {
+                    break;
+                }
+                let path = format!("/user/hand/{side}/input/grip/pose");
+                if let Some(p) = to_paths(Some(path.as_str()), instance) {
+                    bindings.push(xr::Binding::new(&hands[i].grip, p));
+                }
+            }
             add_custom_lr!(profile.haptic, haptics, hands, bindings, instance);
             add_custom_lr!(profile.scroll, scroll, hands, bindings, instance);
 
