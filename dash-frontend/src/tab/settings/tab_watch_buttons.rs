@@ -1,18 +1,20 @@
 //! "Кнопки годинника": which buttons the watch shows and in what order.
 //! The list itself comes from `wlx_common::watch_buttons` (built-in buttons + the user's own).
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use wgui::{
-	components::{button::ComponentButton, checkbox::ComponentCheckbox},
+	components::{ComponentTrait, button::ComponentButton},
+	event::EventListenerKind,
 	layout::WidgetID,
+	widget::EventResult,
 	parser::{Fetchable, ParseDocumentParams, ParserState, TemplateParams},
 	task::Tasks,
 };
 use wlx_common::{
 	config::GeneralConfig,
 	dash_interface::ConfigChangeKind,
-	watch_buttons::{all_buttons, is_shown, plugins_dir},
+	watch_buttons::{all_buttons, builtin_look, is_shown, plugins_dir},
 };
 
 use crate::{
@@ -22,14 +24,24 @@ use crate::{
 
 #[derive(Clone)]
 enum Task {
-	Move(String, isize),
-	SetShown(String, bool),
+	/// put the first button where the second one is
+	MoveTo(String, String),
+	/// tap on a tile: show or hide it
+	Toggle(String),
 	ResetDefaults,
+}
+
+/// Which tile is being dragged and which one the pointer is over
+#[derive(Default)]
+struct Drag {
+	pressed: Option<String>,
+	hover: Option<String>,
 }
 
 pub struct State {
 	tasks: Tasks<Task>,
 	list_id: WidgetID,
+	drag: Rc<RefCell<Drag>>,
 }
 
 impl State {
@@ -40,7 +52,7 @@ impl State {
 		params.insert_str(
 			"text",
 			format!(
-				"Галочка — показувати кнопку, стрілки — пересунути. Свої кнопки (інші програми теж) — файли .json у {}",
+				"Торкнись плитки — показати або сховати (схована тьмяна). Затисни плитку і перетягни на інше місце. Свої кнопки (інші програми теж) — файли .json у {}",
 				plugins_dir().display()
 			),
 		);
@@ -75,14 +87,16 @@ impl State {
 				c,
 				wgui::widget::div::WidgetDiv::create(),
 				wgui::taffy::Style {
-					flex_direction: wgui::taffy::FlexDirection::Column,
-					gap: wgui::taffy::prelude::length(4.0_f32),
+					flex_direction: wgui::taffy::FlexDirection::Row,
+					flex_wrap: wgui::taffy::FlexWrap::Wrap,
+					gap: wgui::taffy::prelude::length(6.0_f32),
 					..Default::default()
 				},
 			)?;
 			pair.id
 		};
 
+		let drag = Rc::new(RefCell::new(Drag::default()));
 		fill_list(
 			mp.layout,
 			mp.parser_state,
@@ -90,9 +104,10 @@ impl State {
 			mp.config,
 			list_id,
 			&tasks,
+			&drag,
 		)?;
 
-		Ok(State { tasks, list_id })
+		Ok(State { tasks, list_id, drag })
 	}
 
 	pub fn update(
@@ -105,35 +120,27 @@ impl State {
 		for task in self.tasks.drain() {
 			let config = &mut *par.general_config;
 			match task {
-				Task::Move(id, delta) => {
+				Task::MoveTo(id, target_id) => {
 					// store the full order, so the move is not undone by buttons added later
 					let mut order: Vec<Arc<str>> = all_buttons(config).into_iter().map(|b| b.id.into()).collect();
-					let Some(pos) = order.iter().position(|b| **b == *id) else {
+					let (Some(from), Some(to)) = (
+						order.iter().position(|b| **b == *id),
+						order.iter().position(|b| **b == *target_id),
+					) else {
 						continue;
 					};
-					// skip over hidden buttons: moving should change what the watch shows
-					let mut target = pos as isize;
-					loop {
-						target += delta;
-						if target < 0 || target >= order.len() as isize {
-							break;
-						}
-						if is_shown(config, &order[target as usize]) {
-							break;
-						}
-					}
-					let target = target.clamp(0, order.len() as isize - 1) as usize;
-					let item = order.remove(pos);
-					order.insert(target, item);
+					let item = order.remove(from);
+					order.insert(to, item);
 					config.watch_buttons_order = order;
 				}
 				Task::ResetDefaults => {
 					config.watch_buttons_order.clear();
 					config.watch_buttons_hidden.clear();
 				}
-				Task::SetShown(id, shown) => {
+				Task::Toggle(id) => {
+					let shown = is_shown(config, &id);
 					config.watch_buttons_hidden.retain(|h| **h != *id);
-					if !shown {
+					if shown {
 						config.watch_buttons_hidden.push(id.into());
 					}
 				}
@@ -150,6 +157,7 @@ impl State {
 				par.general_config,
 				self.list_id,
 				&self.tasks,
+				&self.drag,
 			)?;
 			par.config_change_kind.replace(ConfigChangeKind::OverlayConfig);
 		}
@@ -164,38 +172,109 @@ fn fill_list(
 	config: &GeneralConfig,
 	list_id: WidgetID,
 	tasks: &Tasks<Task>,
+	drag: &Rc<RefCell<Drag>>,
 ) -> anyhow::Result<()> {
+	*drag.borrow_mut() = Drag::default();
+
 	for (i, button) in all_buttons(config).into_iter().enumerate() {
 		let id = format!("watch_btn_{i}");
 		let shown = is_shown(config, &button.id);
 
 		let mut params = TemplateParams::new();
 		params.insert("id", &id);
-		params.insert("text", &button.title);
-		params.insert("checked", if shown { "1" } else { "0" });
-		parser_state.instantiate_template(doc_params, "WatchButtonRow", layout, list_id, params)?;
+		params.insert("tooltip", &button.title);
+		// a hidden button is drawn dim
+		params.insert(
+			"color",
+			if shown { "background_contrast" } else { "background_contrast(transparent)" },
+		);
 
-		let checkbox = parser_state.fetch_component_as::<ComponentCheckbox>(&format!("{id}_shown"))?;
-		checkbox.on_toggle(Box::new({
-			let tasks = tasks.clone();
-			let bid = button.id.clone();
-			move |_common, e| {
-				tasks.push(Task::SetShown(bid.clone(), e.checked));
-				Ok(())
-			}
-		}));
-
-		for (suffix, delta) in [("up", -1), ("down", 1)] {
-			let btn = parser_state.fetch_component_as::<ComponentButton>(&format!("{id}_{suffix}"))?;
-			btn.on_click(Rc::new({
-				let tasks = tasks.clone();
-				let bid = button.id.clone();
-				move |_common, _e| {
-					tasks.push(Task::Move(bid.clone(), delta));
-					Ok(())
+		let template = if let Some((icon, text)) = builtin_look(&button.id) {
+			params.insert("icon", icon);
+			params.insert("text", text);
+			"WatchTile"
+		} else if let Some(plugin) = &button.plugin {
+			params.insert("text", &plugin.name);
+			match plugin.icon_path().filter(|p| p.is_file()) {
+				Some(icon) => {
+					params.insert_str("icon", icon.to_string_lossy().to_string());
+					"WatchTileFile"
 				}
-			}));
-		}
+				None => "WatchTileText",
+			}
+		} else {
+			params.insert("text", &button.title);
+			"WatchTileText"
+		};
+		parser_state.instantiate_template(doc_params, template, layout, list_id, params)?;
+
+		let component = parser_state.fetch_component_as::<ComponentButton>(&id)?;
+		let widget_id = component.base().get_id();
+		let bid = button.id.clone();
+
+		// which tile the pointer is over (the drop target)
+		layout.add_event_listener::<(), ()>(
+			widget_id,
+			EventListenerKind::MouseEnter,
+			Box::new({
+				let drag = drag.clone();
+				let bid = bid.clone();
+				move |_c, _d, (), ()| {
+					drag.borrow_mut().hover = Some(bid.clone());
+					Ok(EventResult::Pass)
+				}
+			}),
+		);
+		layout.add_event_listener::<(), ()>(
+			widget_id,
+			EventListenerKind::MouseLeave,
+			Box::new({
+				let drag = drag.clone();
+				let bid = bid.clone();
+				move |_c, _d, (), ()| {
+					let mut drag = drag.borrow_mut();
+					if drag.hover.as_deref() == Some(&bid) {
+						drag.hover = None;
+					}
+					Ok(EventResult::Pass)
+				}
+			}),
+		);
+		layout.add_event_listener::<(), ()>(
+			widget_id,
+			EventListenerKind::MousePress,
+			Box::new({
+				let drag = drag.clone();
+				let bid = bid.clone();
+				move |_c, _d, (), ()| {
+					let mut drag = drag.borrow_mut();
+					drag.pressed = Some(bid.clone());
+					drag.hover = Some(bid.clone());
+					Ok(EventResult::Pass)
+				}
+			}),
+		);
+		// the release comes to the tile that was pressed: where the pointer is now decides
+		// between a tap (same tile: show/hide) and a drop (another tile: move there)
+		layout.add_event_listener::<(), ()>(
+			widget_id,
+			EventListenerKind::MouseRelease,
+			Box::new({
+				let drag = drag.clone();
+				let tasks = tasks.clone();
+				move |_c, _d, (), ()| {
+					let mut drag = drag.borrow_mut();
+					let Some(from) = drag.pressed.take() else {
+						return Ok(EventResult::Pass);
+					};
+					match drag.hover.take() {
+						Some(to) if to != from => tasks.push(Task::MoveTo(from, to)),
+						_ => tasks.push(Task::Toggle(from)),
+					}
+					Ok(EventResult::Pass)
+				}
+			}),
+		);
 	}
 	Ok(())
 }

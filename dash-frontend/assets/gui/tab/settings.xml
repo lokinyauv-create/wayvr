@@ -35,17 +35,28 @@
     <label text="${text}" size="14" color="on_background_variant" wrap="1" max_width="560" />
   </template>
 
-  <!-- one watch button in "Кнопки годинника": show it or not, move it up/down -->
-  <template name="WatchButtonRow">
-    <div flex_direction="row" align_items="center" gap="6">
-      <Button id="${id}_up" width="36" height="32" tooltip_str="Вище (лівіше на годиннику)">
-        <sprite src_builtin="@/dashboard/up.svg" width="24" height="24" />
-      </Button>
-      <Button id="${id}_down" width="36" height="32" tooltip_str="Нижче (правіше на годиннику)">
-        <sprite src_builtin="@/dashboard/down.svg" width="24" height="24" />
-      </Button>
-      <CheckBox id="${id}_shown" text="${text}" checked="${checked}" />
-    </div>
+  <!-- a tile of "Кнопки годинника": icon + name, like on the watch. Tap = show/hide, drag onto another = move -->
+  <macro name="watch_tile_style" width="96" height="76" padding="6" padding_left="4" padding_right="4" gap="4" border="2" round="8"
+    flex_direction="column" align_items="center" justify_content="center" />
+
+  <template name="WatchTile">
+    <Button id="${id}" macro="watch_tile_style" tooltip_str="${tooltip}" tooltip_side="top" color="${color}">
+      <sprite width="34" height="34" src_builtin="${icon}" />
+      <label text="${text}" size="13" weight="bold" align="center" />
+    </Button>
+  </template>
+
+  <template name="WatchTileFile">
+    <Button id="${id}" macro="watch_tile_style" tooltip_str="${tooltip}" tooltip_side="top" color="${color}">
+      <sprite width="34" height="34" src_ext="${icon}" />
+      <label text="${text}" size="13" weight="bold" align="center" />
+    </Button>
+  </template>
+
+  <template name="WatchTileText">
+    <Button id="${id}" macro="watch_tile_style" tooltip_str="${tooltip}" tooltip_side="top" color="${color}">
+      <label text="${text}" size="16" weight="bold" align="center" />
+    </Button>
   </template>
 
   <elements>

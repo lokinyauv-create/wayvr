@@ -63,6 +63,19 @@ pub const BUILTIN: &[(&str, &str)] = &[
 	("fix_floor", "Виправити підлогу (поклади контролер на підлогу)"),
 ];
 
+/// Icon of a built-in button as a dashboard asset, and its short name (as on the watch)
+pub fn builtin_look(id: &str) -> Option<(&'static str, &'static str)> {
+	Some(match id {
+		"dashboard" => ("@/dashboard/wayvr_dashboard_mono.svg", "Параметри"),
+		"edit" => ("@/dashboard/watch_edit.svg", "Редагувати"),
+		"center" => ("@/dashboard/watch_center.svg", "Центрувати"),
+		"keyboard" => ("@/dashboard/watch_keyboard.svg", "Клавіатура"),
+		"trackers" => ("@/dashboard/watch_track.svg", "Трекери"),
+		"fix_floor" => ("@/dashboard/watch_fix-floor.svg", "Підлога"),
+		_ => return None,
+	})
+}
+
 pub const PLUGIN_PREFIX: &str = "plugin:";
 
 pub fn plugins_dir() -> PathBuf {
