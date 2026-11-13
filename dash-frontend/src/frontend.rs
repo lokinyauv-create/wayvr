@@ -61,6 +61,7 @@ pub struct Frontend<T> {
 
 	#[allow(dead_code)]
 	state: ParserState,
+	petal_clock: Option<std::time::Instant>,
 
 	current_tab: Option<Box<dyn Tab<T>>>,
 	side_buttons: Vec<(TabType, Rc<ComponentButton>)>,
@@ -183,6 +184,7 @@ impl<T: 'static> Frontend<T> {
 		let mut frontend = Self {
 			layout,
 			state,
+			petal_clock: None,
 			current_tab: None,
 			side_buttons: Vec::with_capacity(TabType::COUNT),
 			globals,
@@ -286,6 +288,10 @@ impl<T: 'static> Frontend<T> {
 			}
 		}
 
+		if wgui::theme::is_flat() {
+			self.animate_petals();
+		}
+
 		let layout_result = self.layout.update(&mut LayoutUpdateParams {
 			size: Vec2::new(params.width, params.height),
 			timestep_alpha: params.timestep_alpha,
@@ -295,6 +301,48 @@ impl<T: 'static> Frontend<T> {
 			layout_result,
 			sounds_to_play: std::mem::take(&mut self.sounds_to_play),
 		})
+	}
+
+	/// Sakura / Violet looks: petals drift down and sway, pushed by a gust of wind that comes and goes
+	fn animate_petals(&mut self) {
+		use wgui::taffy::{LengthPercentageAuto as L, Rect};
+		const N: usize = 14;
+		let Ok(layer) = self.state.get_widget_id("petal_layer") else {
+			return;
+		};
+		let Some(node) = self.layout.state.nodes.get(layer).copied() else {
+			return;
+		};
+		let b = self.layout.state.get_node_boundary(node);
+		if b.size.x < 50.0 || b.size.y < 50.0 {
+			return;
+		}
+		let t = self.petal_clock.get_or_insert_with(std::time::Instant::now).elapsed().as_secs_f32();
+		let gust = 0.5 + 0.5 * (t * 0.23).sin() * (t * 0.071 + 1.3).sin().abs();
+		for i in 0..N {
+			let Ok(id) = self.state.get_widget_id(&format!("petal_{i}")) else {
+				continue;
+			};
+			let f = i as f32;
+			let phase = (f * 0.6180339).fract();
+			let speed = 0.045 + 0.05 * ((f * 0.37).fract());
+			let fall = (t * speed + phase).fract();
+			let y = -30.0 + fall * (b.size.y + 60.0);
+			let sway = (14.0 + 26.0 * (f * 0.73).fract()) * (t * (0.7 + 0.8 * (f * 0.29).fract()) + f * 2.1).sin();
+			let drift = gust * fall * b.size.x * 0.45;
+			let x0 = (f * 0.7548777).fract() * (b.size.x + 60.0);
+			let x = (x0 + drift + sway).rem_euclid(b.size.x + 60.0) - 30.0;
+			self.layout.alterables.set_style(
+				id,
+				wgui::event::StyleSetRequest::Margin(Rect {
+					left: L::length(x),
+					right: L::length(0.0),
+					top: L::length(y),
+					bottom: L::length(0.0),
+				}),
+			);
+		}
+		self.layout.mark_redraw();
 	}
 
 	fn update_time(&mut self, data: &mut T) -> anyhow::Result<()> {
@@ -370,7 +418,12 @@ impl<T: 'static> Frontend<T> {
 				self.layout.alterables.set_widget_visible(w, !flat);
 			}
 		}
-		for id in ["decor_branch", "decor_petals"] {
+		for i in 0..14 {
+			if let Ok(w) = self.state.get_widget_id(&format!("petal_{i}")) {
+				self.layout.alterables.set_widget_visible(w, flat);
+			}
+		}
+		for id in ["decor_branch", "decor_petals", "petal_layer"] {
 			if let Ok(w) = self.state.get_widget_id(id) {
 				self.layout.alterables.set_widget_visible(w, flat);
 			}
