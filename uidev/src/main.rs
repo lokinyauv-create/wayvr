@@ -433,8 +433,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 						let data = buf.read().unwrap();
 						let (w, h) = (swapchain_size[0], swapchain_size[1]);
 						let mut rgba = Vec::with_capacity(data.len());
+						let bgra = format!("{:?}", images[0].image().format()).starts_with("B8G8R8A8");
 						for px in data.chunks_exact(4) {
-							rgba.extend_from_slice(&[px[2], px[1], px[0], 255]); // swapchain is BGRA
+							if bgra {
+								rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+							} else {
+								rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+							}
 						}
 						image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
 						println!("saved {path}");
