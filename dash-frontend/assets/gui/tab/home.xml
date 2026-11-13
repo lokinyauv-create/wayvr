@@ -13,6 +13,10 @@
 
       <label id="label_hello" margin_top="24" size="32" weight="bold" color="on_background" />
 
+      <!-- Lokinya's mod mark -->
+      <label text="Lokinya's WayVR (Monado-збірка)" margin_top="4" size="16" color="#FFFFFFAA" />
+      <label text="WayVR з любов'ю від Lokinya ♥" size="14" color="#FFFFFFAA" />
+
       <!-- main button list -->
       <div flex_direction="row" gap="8" margin_top="32">
         <MenuButton id="btn_apps" icon="@/dashboard/apps.svg" translation="APPLICATIONS" />

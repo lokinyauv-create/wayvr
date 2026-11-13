@@ -32,6 +32,12 @@ pub(super) struct PlayspaceMover {
     fix_floor_at: Option<Instant>,
     /// the saved floor/center was put back into Monado after it started
     restored_saved: bool,
+    /// "Зона лише в грі" (settings): the space can be moved only while a chosen game runs
+    gate: wlx_common::playspace_gate::Gate,
+    gate_mtime: Option<std::time::SystemTime>,
+    gate_next_check: Instant,
+    /// None until the first check
+    gate_allowed: Option<bool>,
 }
 
 impl PlayspaceMover {
@@ -45,7 +51,45 @@ impl PlayspaceMover {
             playspace_state: load_playspace_state().unwrap_or_default(),
             fix_floor_at: None,
             restored_saved: false,
+            gate: wlx_common::playspace_gate::load(),
+            gate_mtime: wlx_common::playspace_gate::mtime(),
+            gate_next_check: Instant::now(),
+            gate_allowed: None,
         }
+    }
+
+    /// Checks (about every 2 s) whether the space may be moved now. When the game has just closed the
+    /// space is put back to the default place.
+    fn gate_allows(
+        &mut self,
+        app: &mut AppState,
+        overlays: &mut OverlayWindowManager<OpenXrOverlayData>,
+    ) -> bool {
+        if Instant::now() >= self.gate_next_check {
+            self.gate_next_check = Instant::now() + Duration::from_secs(2);
+            let mt = wlx_common::playspace_gate::mtime();
+            if mt != self.gate_mtime {
+                self.gate_mtime = mt;
+                self.gate = wlx_common::playspace_gate::load();
+            }
+            let allowed = !self.gate.enabled || wlx_common::playspace_gate::any_running(&self.gate.games);
+            if self.gate_allowed == Some(true) && !allowed {
+                log::info!("Playspace: the game closed, space back to the default place");
+                self.reset_offset(app, overlays);
+                Toast::new(
+                    ToastTopic::System,
+                    Some(Translation::from_raw_text("Гру закрито")),
+                    Translation::from_raw_text("Зона повернута на стандартне місце"),
+                )
+                .with_timeout(3.0)
+                .submit(app);
+            }
+            if self.gate_allowed != Some(allowed) {
+                log::info!("Playspace: moving the space is {}", if allowed { "allowed" } else { "locked" });
+            }
+            self.gate_allowed = Some(allowed);
+        }
+        self.gate_allowed.unwrap_or(true)
     }
 
     pub fn handle_task(
@@ -58,6 +102,12 @@ impl PlayspaceMover {
             return; // monado not available
         };
 
+        if matches!(task, PlayspaceTask::FixFloor | PlayspaceTask::Recenter) && !self.gate_allows(app, overlays) {
+            return;
+        }
+        let Some(monado) = &mut app.monado_state else {
+            return;
+        };
         match task {
             PlayspaceTask::FixFloor => {
                 self.fix_floor(app, overlays);
@@ -100,6 +150,12 @@ impl PlayspaceMover {
                     apply_offset(saved, &mut monado.ipc);
                 }
             }
+        }
+
+        if !self.gate_allows(app, overlays) {
+            self.drag = None;
+            self.rotate = None;
+            return;
         }
 
         // gravity on/off from a controller button

@@ -28,7 +28,9 @@ use crate::{
 mod macros;
 mod tab_look_and_feel;
 mod tab_bindings;
+mod fold;
 mod tab_controllers;
+mod tab_playspace;
 mod tab_headset;
 mod tab_watch_buttons;
 
@@ -54,6 +56,7 @@ pub struct TabSettings<T> {
 	watch_buttons: Option<tab_watch_buttons::State>,
 	headset: Option<tab_headset::State>,
 	controllers: Option<tab_controllers::State>,
+	playspace: Option<tab_playspace::State>,
 	bindings: Option<tab_bindings::State>,
 
 	tasks: Tasks<Task>,
@@ -94,10 +97,12 @@ impl<T> TabSettings<T> {
 			id_parent: root,
 			frontend_tasks: &frontend.tasks,
 		})?;
-		let bindings = tab_bindings::State::mount(&mut mp, root)?;
 		let headset = tab_headset::State::mount(&mut mp, root)?;
+		let bindings = tab_bindings::State::mount(&mut mp, root)?;
+		let playspace = tab_playspace::State::mount(&mut mp, root)?;
 		let controllers = tab_controllers::State::mount(&mut mp, root)?;
 		let watch_buttons = tab_watch_buttons::State::mount(&mut mp, root)?;
+		fold::make_folders(mp.layout, mp.parser_state, mp.doc_params, root, true)?;
 
 		Ok(Self {
 			tasks,
@@ -108,6 +113,7 @@ impl<T> TabSettings<T> {
 			watch_buttons: Some(watch_buttons),
 			headset: Some(headset),
 			controllers: Some(controllers),
+			playspace: Some(playspace),
 			bindings: Some(bindings),
 		})
 	}
@@ -147,6 +153,11 @@ impl<T> TabSettings<T> {
 		}
 
 		if let Some(tab) = &mut self.headset {
+			let globals = frontend.layout.state.globals.clone();
+			tab.update(&mut frontend.layout, &mut self.state, &doc_params(&globals))?;
+		}
+
+		if let Some(tab) = &mut self.playspace {
 			let globals = frontend.layout.state.globals.clone();
 			tab.update(&mut frontend.layout, &mut self.state, &doc_params(&globals))?;
 		}

@@ -8,6 +8,11 @@
     </rectangle>
   </template>
 
+  <!-- the arrow in a folded/unfolded category title -->
+  <template name="FoldMark">
+    <label id="${id}" text="${text}" weight="bold" size="18" color="secondary" />
+  </template>
+
   <template name="CheckBoxSetting">
     <CheckBox id="${id}" text="${text}" translation="${translation}" checked="${checked}" tooltip="${tooltip}" />
   </template>

@@ -287,6 +287,19 @@ impl Layout {
 		})
 	}
 
+	/// Direct children of a widget, in order
+	pub fn child_widget_ids(&self, widget_id: WidgetID) -> Vec<WidgetID> {
+		let Some(node_id) = self.state.nodes.get(widget_id) else {
+			return Vec::new();
+		};
+		self
+			.state
+			.tree
+			.child_ids(*node_id)
+			.filter_map(|c| self.state.tree.get_node_context(c).copied())
+			.collect()
+	}
+
 	pub fn collect_children_ids_recursive(&self, widget_id: WidgetID, out: &mut Vec<WidgetID>) {
 		let Some(node_id) = self.state.nodes.get(widget_id) else {
 			return;

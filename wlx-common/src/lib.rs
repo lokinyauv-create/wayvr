@@ -8,6 +8,7 @@ pub mod common;
 pub mod config;
 pub mod config_io;
 pub mod controller_models;
+pub mod playspace_gate;
 pub mod dash_interface;
 pub mod dash_interface_emulated;
 pub mod data_dir;

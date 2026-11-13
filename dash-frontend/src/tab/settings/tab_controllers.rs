@@ -83,7 +83,7 @@ impl State {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn choice_button(
+pub(super) fn choice_button<T: Clone + 'static>(
 	layout: &mut wgui::layout::Layout,
 	parser_state: &mut ParserState,
 	doc_params: &ParseDocumentParams,
@@ -91,8 +91,8 @@ fn choice_button(
 	id: &str,
 	text: &str,
 	selected: bool,
-	tasks: &Tasks<Task>,
-	task: Task,
+	tasks: &Tasks<T>,
+	task: T,
 ) -> anyhow::Result<()> {
 	let mut params = TemplateParams::new();
 	params.insert("id", id);
@@ -111,7 +111,7 @@ fn choice_button(
 	Ok(())
 }
 
-fn row(layout: &mut wgui::layout::Layout, parent: WidgetID) -> anyhow::Result<WidgetID> {
+pub(super) fn row(layout: &mut wgui::layout::Layout, parent: WidgetID) -> anyhow::Result<WidgetID> {
 	let (pair, _) = layout.add_child(
 		parent,
 		wgui::widget::div::WidgetDiv::create(),
@@ -125,7 +125,7 @@ fn row(layout: &mut wgui::layout::Layout, parent: WidgetID) -> anyhow::Result<Wi
 	Ok(pair.id)
 }
 
-fn hint(
+pub(super) fn hint(
 	layout: &mut wgui::layout::Layout,
 	parser_state: &mut ParserState,
 	doc_params: &ParseDocumentParams,
