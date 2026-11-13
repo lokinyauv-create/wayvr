@@ -45,6 +45,7 @@ mod overlay;
 mod playspace;
 mod skybox;
 mod swapchain;
+mod tracker_feed;
 
 const VIEW_TYPE: xr::ViewConfigurationType = xr::ViewConfigurationType::PRIMARY_STEREO;
 
@@ -438,17 +439,22 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
         lines.render(&app, &mut futures)?;
 
-        // 3D controller models: only while some screen (not just the watch) is shown
-        let show_controllers = overlays
-            .values()
-            .any(|o| o.data.cur_visible && *o.config.name != *WATCH_NAME);
-        if show_controllers && let Some(c) = controllers.as_mut() {
+        // 3D controller models: only while a monitor (screen / mirror) is shown
+        let show_controllers = overlays.values().any(|o| {
+            o.data.cur_visible
+                && matches!(
+                    o.config.category,
+                    crate::windowing::window::OverlayCategory::Screen | crate::windowing::window::OverlayCategory::Mirror
+                )
+        });
+        if let Some(c) = controllers.as_mut() {
             c.render(
                 &app,
                 &xr_state,
                 &views,
                 &input_source.grip_poses,
                 &input_source.hand_inputs,
+                show_controllers,
                 &mut futures,
             );
         }

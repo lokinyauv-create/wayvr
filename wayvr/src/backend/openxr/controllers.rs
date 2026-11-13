@@ -52,6 +52,7 @@ use crate::{
         helpers::posef_to_transform,
         input::HandInputs,
         swapchain::{SwapchainOpts, WlxSwapchain, create_swapchain},
+        tracker_feed::TrackerFeed,
         XrState,
     },
     graphics::GpuFutures,
@@ -233,6 +234,11 @@ pub(super) struct ControllerRenderer {
     /// a model that failed to load is not tried again until the choice changes
     failed: Option<String>,
 
+    /// VIVE tracker models at the calibrated tracker positions (shown while the program's dots are on)
+    feed: TrackerFeed,
+    tracker_mesh: Option<HandGpu>,
+    tracker_failed: bool,
+
     extent: [u32; 2],
     swapchain: Option<WlxSwapchain>,
     depth: Option<Arc<ImageView>>,
@@ -319,6 +325,9 @@ impl ControllerRenderer {
             next_check: Instant::now() + Duration::from_secs(1),
             model: None,
             failed: None,
+            feed: TrackerFeed::new(),
+            tracker_mesh: None,
+            tracker_failed: false,
             extent,
             swapchain: None,
             depth: None,
@@ -503,6 +512,44 @@ impl ControllerRenderer {
         })
     }
 
+    /// Poses of the trackers to draw (WayVR space); empty unless the calibrator's dots are switched on
+    fn tracker_poses(&mut self, app: &AppState) -> Vec<Affine3A> {
+        if !crate::gui::panel::trackers::status().is_some_and(|s| s.dots) {
+            return Vec::new();
+        }
+        if self.tracker_mesh.is_none() {
+            if self.tracker_failed {
+                return Vec::new();
+            }
+            match self.load_tracker_mesh(app) {
+                Ok(m) => self.tracker_mesh = Some(m),
+                Err(e) => {
+                    log::error!("Tracker model: {e:#}");
+                    self.tracker_failed = true;
+                    return Vec::new();
+                }
+            }
+        }
+        self.feed.poll(&app.input_state.hmd)
+    }
+
+    /// `~/.config/wayvr/trackers/vive-tracker/model.obj` + `model.png` (SteamVR's generic_tracker, in meters)
+    fn load_tracker_mesh(&self, app: &AppState) -> anyhow::Result<HandGpu> {
+        let dir = wlx_common::config_io::get_config_root().join("trackers").join("vive-tracker");
+        let spec = HandSpec {
+            model: "model.obj".into(),
+            texture: Some("model.png".into()),
+            scale: 1.0,
+            position: [0.0; 3],
+            rotation: [0.0; 3],
+            color: None,
+        };
+        let mesh = controller_mesh::load_hand(&dir, &spec, false)
+            .with_context(|| format!("model in {}", dir.display()))?;
+        log::info!("Tracker model loaded from {}", dir.display());
+        self.upload(app, &mesh)
+    }
+
     fn ensure_target(&mut self, xr: &XrState, app: &AppState) -> anyhow::Result<()> {
         if self.swapchain.is_none() {
             self.swapchain = Some(create_swapchain(
@@ -538,6 +585,7 @@ impl ControllerRenderer {
         views: &[xr::View],
         grip_poses: &[Option<Affine3A>; 2],
         inputs: &[HandInputs; 2],
+        show_hands: bool,
         futures: &mut GpuFutures,
     ) {
         self.drawn = false;
@@ -545,31 +593,34 @@ impl ControllerRenderer {
             return;
         }
         self.poll_selection();
-        if !self.selection.enabled {
+        let hands = show_hands && self.selection.enabled;
+        let trackers = self.tracker_poses(app);
+        if !hands && trackers.is_empty() {
             return;
         }
 
-        if self.model.as_ref().map(|m| &m.id) != self.resolve_entry().as_ref().map(|e| &e.id) {
+        if hands && self.model.as_ref().map(|m| &m.id) != self.resolve_entry().as_ref().map(|e| &e.id) {
             self.model = None;
         }
-        if self.model.is_none() {
-            let Some(entry) = self.resolve_entry() else {
-                return;
-            };
-            if self.failed.as_ref() == Some(&entry.id) {
-                return;
-            }
-            match self.load_model(app, &entry) {
-                Ok(m) => self.model = Some(m),
-                Err(e) => {
-                    log::error!("Controller model '{}': {e:#}", entry.id);
-                    self.failed = Some(entry.id);
-                    return;
-                }
+        let mut hands = hands;
+        if hands && self.model.is_none() {
+            match self.resolve_entry() {
+                Some(entry) if self.failed.as_ref() != Some(&entry.id) => match self.load_model(app, &entry) {
+                    Ok(m) => self.model = Some(m),
+                    Err(e) => {
+                        log::error!("Controller model '{}': {e:#}", entry.id);
+                        self.failed = Some(entry.id);
+                        hands = false;
+                    }
+                },
+                _ => hands = false,
             }
         }
+        if !hands && trackers.is_empty() {
+            return;
+        }
 
-        if let Err(e) = self.render_inner(app, xr, views, grip_poses, inputs, futures) {
+        if let Err(e) = self.render_inner(app, xr, views, grip_poses, inputs, hands, &trackers, futures) {
             log::error!("Controller models are switched off: {e:#}");
             self.broken = true;
             if let Some(sc) = self.swapchain.as_mut() {
@@ -585,23 +636,28 @@ impl ControllerRenderer {
         views: &[xr::View],
         grip_poses: &[Option<Affine3A>; 2],
         inputs: &[HandInputs; 2],
+        hands: bool,
+        trackers: &[Affine3A],
         futures: &mut GpuFutures,
     ) -> anyhow::Result<()> {
-        let model = self.model.as_ref().context("no model")?;
-        let poses: [Option<Affine3A>; 2] = std::array::from_fn(|i| {
-            if model.use_aim {
-                let p = &app.input_state.pointers[i];
-                p.tracked.then_some(p.raw_pose)
-            } else {
-                grip_poses[i]
-            }
-        });
-        if poses.iter().all(Option::is_none) {
+        let poses: [Option<Affine3A>; 2] = match self.model.as_ref().filter(|_| hands) {
+            Some(model) => std::array::from_fn(|i| {
+                if model.use_aim {
+                    let p = &app.input_state.pointers[i];
+                    p.tracked.then_some(p.raw_pose)
+                } else {
+                    grip_poses[i]
+                }
+            }),
+            None => [None, None],
+        };
+        if poses.iter().all(Option::is_none) && trackers.is_empty() {
             return Ok(());
         }
 
         self.ensure_target(xr, app)?;
-        let model = self.model.as_ref().context("no model")?;
+        let model = self.model.as_ref().filter(|_| hands);
+        let tracker_mesh = if trackers.is_empty() { None } else { self.tracker_mesh.as_ref() };
         let swapchain = self.swapchain.as_mut().context("swapchain")?;
         let depth = self.depth.clone().context("depth")?;
         let wsi = swapchain.acquire_wait_image()?;
@@ -651,7 +707,35 @@ impl ControllerRenderer {
                     )?
                     .bind_pipeline_graphics(self.pipeline.clone())?;
 
-                for ((hand, pose), inp) in model.hands.iter().zip(poses.iter()).zip(inputs.iter()) {
+                if let (Some(mesh), true) = (tracker_mesh, !trackers.is_empty()) {
+                    for pose in trackers {
+                        let world = Mat4::from(*pose);
+                        let mvp = proj * view_m * world;
+                        let r = Mat3::from_mat4(world);
+                        let push = Push {
+                            mvp: mvp.to_cols_array_2d(),
+                            rot0: Vec4::from((r.x_axis, 0.0)).to_array(),
+                            rot1: Vec4::from((r.y_axis, 0.0)).to_array(),
+                            rot2: Vec4::from((r.z_axis, 0.0)).to_array(),
+                            color: mesh.color,
+                        };
+                        cmd.command_buffer
+                            .bind_descriptor_sets(
+                                PipelineBindPoint::Graphics,
+                                self.layout.clone(),
+                                0,
+                                vec![mesh.texture_set.clone()],
+                            )?
+                            .push_constants(self.layout.clone(), 0, push)?
+                            .bind_vertex_buffers(0, mesh.verts.clone())?
+                            .bind_index_buffer(mesh.indices.clone())?
+                            .draw_indexed(mesh.index_count, 1, 0, 0, 0)?;
+                    }
+                }
+
+                let no_hands: [Option<Hand>; 2] = [None, None];
+                let hand_list = model.map_or(&no_hands, |m| &m.hands);
+                for ((hand, pose), inp) in hand_list.iter().zip(poses.iter()).zip(inputs.iter()) {
                     let (Some(hand), Some(pose)) = (hand, pose) else {
                         continue;
                     };
