@@ -87,6 +87,7 @@ const fn hex(hex: &str) -> drawing::Color {
 pub static PALETTES: &[(&str, &WguiColorPalette)] = &[
 	("Lokinya", LOKINYA),
 	("Сакура", SAKURA),
+	("Фіолет", VIOLET),
 	("Default", DEFAULT),
 	("Ayu Dusk", AYU),
 	("Catppuccin", CATPPUCCIN),
@@ -161,6 +162,29 @@ static SAKURA: &WguiColorPalette = &WguiColorPalette {
 		hex("#D6A5BC"), // Outline
 		hex("#B98AA0"), // Shadow
 		hex("#F4DEE7"), // Highlight (soft, never pure white)
+	],
+};
+
+// "Фіолет": the same flat look in deep violet with pink and lavender accents
+static VIOLET: &WguiColorPalette = &WguiColorPalette {
+	colors: [
+		hex("#A98BFF"), // Primary: lavender
+		hex("#1B1230"), // OnPrimary
+		hex("#F29BC8"), // Secondary: pink
+		hex("#2A1022"), // OnSecondary
+		hex("#C9B3FF"), // Tertiary
+		hex("#221538"), // OnTertiary
+		hex("#FF6B8B"), // Danger
+		hex("#2E0F18"), // OnDanger
+		hex("#241A3B"), // Background: deep violet
+		hex("#EAE0FA"), // OnBackground: soft lilac (not pure white)
+		hex("#33264F"), // BackgroundVariant
+		hex("#B5A5D6"), // OnBackgroundVariant
+		hex("#2D2247"), // BackgroundContrast: tiles
+		hex("#EAE0FA"), // OnBackgroundContrast
+		hex("#4B3C74"), // Outline
+		hex("#140D24"), // Shadow
+		hex("#3A2D5C"), // Highlight
 	],
 };
 

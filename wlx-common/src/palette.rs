@@ -11,7 +11,7 @@ use crate::config_io;
 
 /// Themes that use the flat look (no gradients / glossy highlights)
 pub fn is_flat_palette(name: &str) -> bool {
-	name == "Сакура"
+	matches!(name, "Сакура" | "Фіолет")
 }
 
 pub fn load_palette(want_palette: &str) -> WguiColorPalette {
