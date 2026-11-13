@@ -288,6 +288,7 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         }
 
         overlays.update_magnets(&mut app);
+        overlays.sync_trackers_to_watch();
         overlays.values_mut().for_each(|o| o.config.tick(&mut app));
 
         playspace.update(&mut chaperone_mgr, &mut overlays, &mut app);

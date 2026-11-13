@@ -19,7 +19,7 @@ pub const TRACKERS_NAME: &str = "trackers";
 
 /// The panel has the same size and sits in the watch's plane, this far along the forearm
 /// (in watch widths) so it looks as if it slides out of the watch.
-const SLIDE_OUT: f32 = 1.05;
+pub const SLIDE_OUT: f32 = 1.05;
 const WATCH_SCALE: f32 = 0.115;
 
 /// Tracker calibration panel next to the watch; toggled by a button on the watch

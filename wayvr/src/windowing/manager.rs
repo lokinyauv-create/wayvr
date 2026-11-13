@@ -1194,6 +1194,27 @@ impl<T> OverlayWindowManager<T> {
         Ok(())
     }
 
+    /// The tracker panel slides out of the watch where the watch really is (it may be moved or scaled),
+    /// not where the default watch would be
+    pub fn sync_trackers_to_watch(&mut self) {
+        let (Some(w), Some(t)) = (self.lookup(WATCH_NAME), self.lookup(crate::overlays::trackers::TRACKERS_NAME)) else {
+            return;
+        };
+        let Some(wc) = self.overlays.get(w) else { return };
+        let cur = wc
+            .config
+            .active_state
+            .as_ref()
+            .and_then(|s| s.saved_transform)
+            .unwrap_or(wc.config.default_state.transform);
+        let Some(tc) = self.overlays.get_mut(t) else { return };
+        tc.config.default_state.transform = cur
+            * glam::Affine3A::from_translation(glam::Vec3::new(-crate::overlays::trackers::SLIDE_OUT, 0.0, 0.0));
+        if let Some(s) = tc.config.active_state.as_mut() {
+            s.saved_transform = None;
+        }
+    }
+
     #[allow(clippy::unnecessary_wraps)]
     /// Refreshes the list of screens the keyboard can cling to and moves a docked keyboard with its screen.
     pub fn update_magnets(&mut self, app: &mut AppState) {
