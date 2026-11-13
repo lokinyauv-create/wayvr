@@ -370,6 +370,11 @@ impl<T: 'static> Frontend<T> {
 				self.layout.alterables.set_widget_visible(w, !flat);
 			}
 		}
+		for id in ["decor_branch", "decor_petals"] {
+			if let Ok(w) = self.state.get_widget_id(id) {
+				self.layout.alterables.set_widget_visible(w, flat);
+			}
+		}
 
 		Ok(())
 	}

@@ -14,8 +14,8 @@
       <label id="label_hello" margin_top="24" size="32" weight="bold" color="on_background" />
 
       <!-- Lokinya's mod mark -->
-      <label text="Lokinya's WayVR (Monado-збірка)" margin_top="4" size="16" color="#FFFFFFAA" />
-      <label text="WayVR з любов'ю від Lokinya ♥" size="14" color="#FFFFFFAA" />
+      <label text="Lokinya's WayVR (Monado-збірка)" margin_top="4" size="16" color="on_background_variant" />
+      <label text="WayVR з любов'ю від Lokinya ♥" size="14" color="on_background_variant" />
 
       <!-- main button list -->
       <div flex_direction="row" gap="8" margin_top="32">
