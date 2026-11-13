@@ -72,7 +72,7 @@ impl PlayspaceMover {
                 self.gate_mtime = mt;
                 self.gate = wlx_common::playspace_gate::load();
             }
-            let allowed = !self.gate.enabled || wlx_common::playspace_gate::any_running(&self.gate.games);
+            let allowed = !self.gate.enabled || wlx_common::playspace_gate::any_running(&self.gate.all_patterns());
             if self.gate_allowed == Some(true) && !allowed {
                 log::info!("Playspace: the game closed, space back to the default place");
                 self.reset_offset(app, overlays);

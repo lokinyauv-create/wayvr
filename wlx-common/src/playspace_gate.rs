@@ -16,6 +16,26 @@ pub struct Gate {
 	/// lower-case pieces of a process name or command line, e.g. "vrchat"
 	#[serde(default = "default_games")]
 	pub games: Vec<String>,
+	/// games chosen from the Steam library / the apps list: a name for the chip and what to look for
+	#[serde(default)]
+	pub picks: Vec<Pick>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Pick {
+	pub label: String,
+	/// lower-case; a piece with `=`, `/`, `.` or a space is searched in the whole command line, others in the process name
+	pub patterns: Vec<String>,
+}
+
+impl Gate {
+	pub fn all_patterns(&self) -> Vec<String> {
+		let mut v = self.games.clone();
+		for p in &self.picks {
+			v.extend(p.patterns.iter().cloned());
+		}
+		v
+	}
 }
 
 fn yes() -> bool {
@@ -30,6 +50,7 @@ impl Default for Gate {
 		Self {
 			enabled: true,
 			games: default_games(),
+			picks: Vec::new(),
 		}
 	}
 }
@@ -100,12 +121,21 @@ pub fn any_running(games: &[String]) -> bool {
 		if hit(&comm) {
 			return true;
 		}
-		// Wine games: comm is cut to 15 characters, the program path is the first word of the command line
-		if let Ok(cmd) = std::fs::read(p.join("cmdline"))
-			&& let Some(first) = cmd.split(|b| *b == 0).next()
+		let Ok(cmd) = std::fs::read(p.join("cmdline")) else {
+			continue;
+		};
+		// the program path (Wine games: comm is cut to 15 characters)
+		if let Some(first) = cmd.split(|b| *b == 0).next()
 			&& hit(&String::from_utf8_lossy(first).to_lowercase())
 		{
 			return true;
+		}
+		// pieces like "appid=438100 " (Steam games) or a path are looked for in the whole command line
+		if !cmd.is_empty() {
+			let whole = String::from_utf8_lossy(&cmd).replace('\0', " ").to_lowercase();
+			if games.iter().any(|g| g.contains(['=', '/', ' ', '.']) && whole.contains(g.as_str())) {
+				return true;
+			}
 		}
 	}
 	false

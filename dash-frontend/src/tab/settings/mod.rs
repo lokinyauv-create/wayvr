@@ -83,6 +83,14 @@ impl<T> TabSettings<T> {
 
 		let root = state.get_widget_id("settings_root")?;
 		let feats = frontend.interface.get_feats(data);
+		let apps = tab_playspace::apps_from_entries(
+			frontend
+				.interface
+				.desktop_finder(data)
+				.find_entries()
+				.into_values()
+				.map(|e| (e.app_name.to_string(), e.exec_path.to_string(), e.exec_args.to_string())),
+		);
 		let mut mp = MacroParams {
 			layout: &mut frontend.layout,
 			parser_state: &mut state,
@@ -99,7 +107,7 @@ impl<T> TabSettings<T> {
 		})?;
 		let headset = tab_headset::State::mount(&mut mp, root)?;
 		let bindings = tab_bindings::State::mount(&mut mp, root)?;
-		let playspace = tab_playspace::State::mount(&mut mp, root)?;
+		let playspace = tab_playspace::State::mount(&mut mp, root, apps)?;
 		let controllers = tab_controllers::State::mount(&mut mp, root)?;
 		let watch_buttons = tab_watch_buttons::State::mount(&mut mp, root)?;
 		fold::make_folders(mp.layout, mp.parser_state, mp.doc_params, root, true)?;
