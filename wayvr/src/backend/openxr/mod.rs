@@ -169,6 +169,8 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
     let mut event_storage = xr::EventDataBuffer::new();
 
     let mut next_device_update = Instant::now();
+    let mut idle_check_at = Instant::now();
+    let mut no_foreign_client = false;
     let mut due_tasks = VecDeque::with_capacity(4);
 
     let mut fps_counter: VecDeque<Instant> = VecDeque::new();
@@ -462,14 +464,23 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
         lines.render(&app, &mut futures)?;
 
-        // 3D controller models: only while a monitor (screen / mirror) is shown
-        let show_controllers = overlays.values().any(|o| {
-            o.data.cur_visible
-                && matches!(
-                    o.config.category,
-                    crate::windowing::window::OverlayCategory::Screen | crate::windowing::window::OverlayCategory::Mirror
-                )
-        });
+        // 3D controller models: while a monitor (screen / mirror) is shown, or in the empty home
+        // (no foreign app running). Trackers are drawn by the renderer regardless of this.
+        if idle_check_at <= Instant::now() {
+            idle_check_at = Instant::now() + Duration::from_millis(250);
+            if let Some(m) = app.monado_state.as_mut() {
+                no_foreign_client = !foreign_client_running(&mut m.ipc);
+            }
+        }
+        let show_controllers = no_foreign_client
+            || overlays.values().any(|o| {
+                o.data.cur_visible
+                    && matches!(
+                        o.config.category,
+                        crate::windowing::window::OverlayCategory::Screen
+                            | crate::windowing::window::OverlayCategory::Mirror
+                    )
+            });
         if let Some(c) = controllers.as_mut() {
             c.render(
                 &app,
@@ -523,11 +534,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             }
         }
 
-        let controller_views = if show_controllers {
-            controllers.as_ref().and_then(|c| c.layer_views(&views))
-        } else {
-            None
-        };
+        let controller_views = controllers.as_ref().and_then(|c| c.layer_views(&views));
         if let Some(cv) = controller_views.as_ref() {
             layers.push((
                 watch_key.map_or(0.5, |k| k + 0.001),
