@@ -155,6 +155,17 @@ fn on_app_click(
 	pinned_app: Option<PinnedApp>,
 ) -> ButtonClickCallback {
 	Rc::new(move |_common, _evt| {
+		// pick mode (from the "Зона" settings): add the app to the play space games, do not launch it
+		if crate::util::pick_mode::active(crate::util::pick_mode::Kind::Apps) {
+			if let Some(pat) = crate::tab::settings::pattern_for_exec(&entry.exec_path, &entry.exec_args) {
+				crate::util::pick_mode::commit(&entry.app_name, vec![pat]);
+				frontend_tasks.push(crate::frontend::FrontendTask::PushToast(
+					wgui::i18n::Translation::from_raw_text(&format!("Додано: {}", entry.app_name)),
+				));
+				frontend_tasks.push(crate::frontend::FrontendTask::SetTab(crate::tab::TabType::Settings));
+			}
+			return Ok(());
+		}
 		views::app_launcher::mount_popup(
 			frontend_tasks.clone(),
 			globals.clone(),

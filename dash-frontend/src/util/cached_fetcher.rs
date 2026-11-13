@@ -105,40 +105,107 @@ pub async fn request_supporters() -> Option<Supporters> {
 pub struct CoverArt {
 	// can be empty in case if data couldn't be fetched (use a fallback image then)
 	pub compressed_image_data: Vec<u8>,
+	/// a wide picture (store header / hero) used because the game has no portrait cover
+	pub landscape: bool,
 }
 
-pub async fn request_cover_art(app_id: AppID) -> anyhow::Result<CoverArt> {
-	let cache_file_path = format!("cover_arts/{}.bin", app_id);
-
-	// check if file already exists in cache directory
-	if let Some(data) = cache_dir::get_data(&cache_file_path).await {
-		return Ok(CoverArt {
-			compressed_image_data: data,
-		});
+impl CoverArt {
+	fn portrait(data: Vec<u8>) -> Self {
+		Self { compressed_image_data: data, landscape: false }
 	}
+	fn wide(data: Vec<u8>) -> Self {
+		Self { compressed_image_data: data, landscape: true }
+	}
+}
 
-	let url = format!(
-		"https://shared.steamstatic.com/store_item_assets/steam/apps/{}/library_600x900.jpg",
-		app_id
-	);
-
-	match http_client::get_simple(&url).await {
-		Ok(response) => {
-			log::info!("Success");
-			cache_dir::set_data(&cache_file_path, &response.data).await?;
-			Ok(CoverArt {
-				compressed_image_data: response.data,
-			})
+/// Steam's own picture cache: `appcache/librarycache/<id>/…` (older Steam: `<id>_library_600x900.jpg`
+/// beside the folders, newer: the pictures sit in hash-named sub folders)
+fn find_in_steam_library_cache(app_id: &str, names: &[&str]) -> Option<Vec<u8>> {
+	let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+	for root in [
+		".steam/steam",
+		".local/share/Steam",
+		".steam/debian-installation",
+		".var/app/com.valvesoftware.Steam/data/Steam",
+	] {
+		let cache = home.join(root).join("appcache/librarycache");
+		let dir = cache.join(app_id);
+		for name in names {
+			// old layout
+			if let Ok(d) = std::fs::read(cache.join(format!("{app_id}_{name}")))
+				&& !d.is_empty()
+			{
+				return Some(d);
+			}
+			// folder of the game, then its sub folders
+			let mut dirs = vec![dir.clone()];
+			if let Ok(rd) = std::fs::read_dir(&dir) {
+				dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+			}
+			for d in dirs {
+				if let Ok(data) = std::fs::read(d.join(name))
+					&& !data.is_empty()
+				{
+					return Some(data);
+				}
+			}
 		}
+	}
+	None
+}
+
+async fn download(url: &str) -> Option<Vec<u8>> {
+	match http_client::get_simple(url).await {
+		Ok(r) if !r.data.is_empty() => Some(r.data),
+		Ok(_) => None,
 		Err(e) => {
-			// fetch failed, write an empty file
-			log::error!("CoverArtFetcher: failed fetch for AppID {}: {}", app_id, e);
-			cache_dir::set_data(&cache_file_path, &[]).await?;
-			Ok(CoverArt {
-				compressed_image_data: Vec::new(),
-			})
+			log::debug!("CoverArtFetcher: {url}: {e}");
+			None
 		}
 	}
+}
+
+/// Order: our cache → Steam's own library cache (portrait) → CDN portrait → Steam's cache (wide) → CDN wide.
+/// A failure is never cached (it used to be: one network hiccup or a missing portrait picture meant
+/// "no cover" forever).
+pub async fn request_cover_art(app_id: AppID) -> anyhow::Result<CoverArt> {
+	let cache_portrait = format!("cover_arts/{}.bin", app_id);
+	let cache_wide = format!("cover_arts/{}.wide.bin", app_id);
+
+	// an empty file is an old failure from a previous version: ignore it
+	if let Some(data) = cache_dir::get_data(&cache_portrait).await
+		&& !data.is_empty()
+	{
+		return Ok(CoverArt::portrait(data));
+	}
+
+	if let Some(data) = find_in_steam_library_cache(&app_id, &["library_600x900.jpg", "library_capsule.jpg"]) {
+		return Ok(CoverArt::portrait(data));
+	}
+
+	let cdn = format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{app_id}");
+	if let Some(data) = download(&format!("{cdn}/library_600x900.jpg")).await {
+		cache_dir::set_data(&cache_portrait, &data).await?;
+		return Ok(CoverArt::portrait(data));
+	}
+
+	if let Some(data) = cache_dir::get_data(&cache_wide).await
+		&& !data.is_empty()
+	{
+		return Ok(CoverArt::wide(data));
+	}
+	if let Some(data) = find_in_steam_library_cache(&app_id, &["header.jpg", "library_hero.jpg"]) {
+		return Ok(CoverArt::wide(data));
+	}
+	for file in ["header.jpg", "capsule_616x353.jpg", "library_hero.jpg"] {
+		if let Some(data) = download(&format!("{cdn}/{file}")).await {
+			cache_dir::set_data(&cache_wide, &data).await?;
+			return Ok(CoverArt::wide(data));
+		}
+	}
+
+	log::warn!("CoverArtFetcher: no cover picture found for AppID {app_id}");
+	Ok(CoverArt::portrait(Vec::new()))
 }
 
 #[derive(Deserialize, Clone)]

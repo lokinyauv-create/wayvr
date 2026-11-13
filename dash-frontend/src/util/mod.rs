@@ -2,6 +2,7 @@ pub mod cached_fetcher;
 pub mod networking;
 pub mod openxr_bindings;
 pub mod pactl_wrapper;
+pub mod pick_mode;
 pub mod popup_manager;
 pub mod steam_utils;
 pub mod toast_manager;

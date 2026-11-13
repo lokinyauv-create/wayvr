@@ -270,6 +270,15 @@ impl View {
 	}
 
 	fn action_app_manifest_clicked(&mut self, manifest: steam_utils::AppManifest) -> anyhow::Result<()> {
+		// pick mode (from the "Зона" settings): add the game to the play space games, do not launch it
+		if crate::util::pick_mode::active(crate::util::pick_mode::Kind::Steam) {
+			crate::util::pick_mode::commit(&manifest.name, vec![format!("appid={} ", manifest.app_id)]);
+			self.frontend_tasks.push(crate::frontend::FrontendTask::PushToast(
+				wgui::i18n::Translation::from_raw_text(&format!("Додано: {}", manifest.name)),
+			));
+			self.frontend_tasks.push(crate::frontend::FrontendTask::SetTab(crate::tab::TabType::Settings));
+			return Ok(());
+		}
 		views::game_launcher::mount_popup(
 			self.frontend_tasks.clone(),
 			self.executor.clone(),

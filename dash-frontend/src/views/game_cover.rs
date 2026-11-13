@@ -73,7 +73,7 @@ impl View {
 		on_loaded(cover_art)
 	}
 
-	fn mount_image(&self, layout: &mut Layout, glyph: &CustomGlyphData) -> anyhow::Result<()> {
+	fn mount_image(&self, layout: &mut Layout, glyph: &CustomGlyphData, landscape: bool) -> anyhow::Result<()> {
 		let image = WidgetImage::create(WidgetImageParams {
 			round: WLength::Units(6.0),
 			glyph_data: Some(glyph.clone()),
@@ -86,7 +86,14 @@ impl View {
 			taffy::Style {
 				size: taffy::Size {
 					width: percent(1.0_f32),
-					height: percent(1.0_f32),
+					// a wide picture keeps its proportions (about 460:215) at the top of the tile
+					height: percent(if landscape { 0.31_f32 } else { 1.0_f32 }),
+				},
+				position: if landscape { taffy::Position::Absolute } else { taffy::Position::Relative },
+				inset: if landscape {
+					taffy::Rect { left: length(0.0_f32), right: length(0.0_f32), top: length(0.0_f32), bottom: auto() }
+				} else {
+					taffy::Rect { left: auto(), right: auto(), top: auto(), bottom: auto() }
 				},
 				..Default::default()
 			},
@@ -147,7 +154,7 @@ impl View {
 		if cover_art.compressed_image_data.is_empty() {
 			// mount placeholder
 			let img = view_common.get_placeholder_image()?.clone();
-			self.mount_image(layout, &img)?;
+			self.mount_image(layout, &img, false)?;
 			self.mount_placeholder_text(layout, self.id_image_parent, &self.app_name)?;
 		} else {
 			// mount image
@@ -160,7 +167,13 @@ impl View {
 						return Ok(());
 					}
 				};
-			self.mount_image(layout, &glyph)?;
+			if cover_art.landscape {
+				// no portrait cover: the name on the placeholder, the wide picture on top
+				let img = view_common.get_placeholder_image()?.clone();
+				self.mount_image(layout, &img, false)?;
+				self.mount_placeholder_text(layout, self.id_image_parent, &self.app_name)?;
+			}
+			self.mount_image(layout, &glyph, cover_art.landscape)?;
 		}
 
 		Ok(())

@@ -1,82 +1,53 @@
 //! "Зона (простір гри)": the play space can be moved with the controllers only while a chosen game is
 //! running; after it closes the space goes back to the default place. Written to
 //! `~/.config/wayvr/playspace_games.json`; WayVR notices a change within seconds.
+//! A game is picked on the Games / Apps tab itself (pick mode, see `util::pick_mode`).
 //! Created with Claude (AI).
 
 use wgui::{
+	i18n::Translation,
 	layout::WidgetID,
 	parser::{ParseDocumentParams, ParserState},
 	task::Tasks,
 };
-use wlx_common::playspace_gate::{self as gate, Gate, Pick};
+use wlx_common::playspace_gate::{self as gate, Gate};
 
 use super::tab_controllers::{choice_button, hint, row};
-use crate::tab::settings::macros::{MacroParams, options_category_text};
+use crate::{
+	frontend::{FrontendTask, FrontendTasks},
+	tab::{TabType, settings::macros::{MacroParams, options_category_text}},
+	util::pick_mode::{self, Kind},
+};
 
 #[derive(Clone)]
 enum Task {
 	SetEnabled(bool),
 	ToggleGame(String),
-	Show(Source),
-	AddPick(Pick),
+	Go(Kind),
 	RemovePick(usize),
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Source {
-	Steam,
-	Apps,
-}
-
-/// An entry of a picker list: the name shown and what to look for in the running processes
-#[derive(Clone)]
-pub struct Option2 {
-	pub label: String,
-	pub patterns: Vec<String>,
-}
-
-/// The apps of the whole system (as in the "Застосунки" tab): the name and the program it starts
-pub fn apps_from_entries(entries: impl Iterator<Item = (String, String, String)>) -> Vec<Option2> {
-	let mut out: Vec<Option2> = entries
-		.filter_map(|(name, exec, args)| {
-			let base = std::path::Path::new(&exec).file_name()?.to_string_lossy().to_lowercase();
-			let pat = if matches!(base.as_str(), "flatpak" | "env" | "sh" | "bash" | "steam") {
-				// a wrapper: look for the app inside the arguments (flatpak id, steam://rungameid/..)
-				args.split_whitespace().rev().find(|a| a.contains('.') || a.contains("://")).map(|a| a.to_lowercase())?
-			} else {
-				base
-			};
-			Some(Option2 { label: name, patterns: vec![pat] })
-		})
-		.collect();
-	out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
-	out.dedup_by(|a, b| a.label == b.label);
-	out
-}
-
-fn steam_games() -> Vec<Option2> {
-	let Ok(steam) = crate::util::steam_utils::SteamUtils::new() else {
-		return Vec::new();
-	};
-	steam
-		.list_installed_games(crate::util::steam_utils::GameSortMethod::NameAsc)
-		.unwrap_or_default()
-		.into_iter()
-		.map(|g| Option2 { label: g.name, patterns: vec![format!("appid={} ", g.app_id)] })
-		.collect()
 }
 
 pub struct State {
 	tasks: Tasks<Task>,
+	frontend_tasks: FrontendTasks,
 	root_id: WidgetID,
 	gate: Gate,
-	apps: Vec<Option2>,
-	steam: Vec<Option2>,
-	show: Option<Source>,
+	gate_mtime: Option<std::time::SystemTime>,
+}
+
+/// What to look for in the processes of an app that starts `exec args`
+pub fn pattern_for_exec(exec: &str, args: &str) -> Option<String> {
+	let base = std::path::Path::new(exec).file_name()?.to_string_lossy().to_lowercase();
+	if matches!(base.as_str(), "flatpak" | "env" | "sh" | "bash" | "steam") {
+		// a wrapper: look for the app inside the arguments (flatpak id, steam://rungameid/..)
+		args.split_whitespace().rev().find(|a| a.contains('.') || a.contains("://")).map(|a| a.to_lowercase())
+	} else {
+		Some(base)
+	}
 }
 
 impl State {
-	pub fn mount(mp: &mut MacroParams, id_parent: WidgetID, apps: Vec<Option2>) -> anyhow::Result<State> {
+	pub fn mount(mp: &mut MacroParams, id_parent: WidgetID, frontend_tasks: FrontendTasks) -> anyhow::Result<State> {
 		let c = options_category_text(mp, id_parent, "Зона (простір гри)", "@/dashboard/controller.svg")?;
 		let root_id = {
 			let (pair, _) = mp.layout.add_child(
@@ -90,9 +61,13 @@ impl State {
 			)?;
 			pair.id
 		};
-		let tasks = Tasks::<Task>::new();
-		let gate = gate::load();
-		let mut me = State { tasks, root_id, gate, apps, steam: Vec::new(), show: None };
+		let me = State {
+			tasks: Tasks::<Task>::new(),
+			frontend_tasks,
+			root_id,
+			gate: gate::load(),
+			gate_mtime: gate::mtime(),
+		};
 		me.refill(mp.layout, mp.parser_state, mp.doc_params)?;
 		Ok(me)
 	}
@@ -104,6 +79,13 @@ impl State {
 		doc_params: &ParseDocumentParams,
 	) -> anyhow::Result<()> {
 		let mut changed = false;
+		// a game was picked on the other tab
+		let mt = gate::mtime();
+		if mt != self.gate_mtime {
+			self.gate_mtime = mt;
+			self.gate = gate::load();
+			changed = true;
+		}
 		for task in self.tasks.drain() {
 			match task {
 				Task::SetEnabled(on) => {
@@ -118,17 +100,15 @@ impl State {
 					}
 					gate::save(&self.gate);
 				}
-				Task::Show(s) => {
-					self.show = if self.show == Some(s) { None } else { Some(s) };
-					if self.show == Some(Source::Steam) {
-						self.steam = steam_games();
-					}
-				}
-				Task::AddPick(p) => {
-					if !self.gate.picks.contains(&p) {
-						self.gate.picks.push(p);
-						gate::save(&self.gate);
-					}
+				Task::Go(kind) => {
+					pick_mode::start(kind);
+					let (tab, text) = if kind == Kind::Steam {
+						(TabType::Games, "Обери гру зі Steam: натисни на її обкладинку")
+					} else {
+						(TabType::Apps, "Обери застосунок: натисни на його іконку")
+					};
+					self.frontend_tasks.push(FrontendTask::PushToast(Translation::from_raw_text(text)));
+					self.frontend_tasks.push(FrontendTask::SetTab(tab));
 				}
 				Task::RemovePick(i) => {
 					if i < self.gate.picks.len() {
@@ -137,6 +117,7 @@ impl State {
 					}
 				}
 			}
+			self.gate_mtime = gate::mtime();
 			changed = true;
 		}
 		if changed {
@@ -152,7 +133,7 @@ impl State {
 		parser_state: &mut ParserState,
 		doc_params: &ParseDocumentParams,
 	) -> anyhow::Result<()> {
-		fill(layout, parser_state, doc_params, self.root_id, &self.tasks, &self.gate, self.show, &self.steam, &self.apps)
+		fill(layout, parser_state, doc_params, self.root_id, &self.tasks, &self.gate)
 	}
 }
 
@@ -163,9 +144,6 @@ fn fill(
 	root: WidgetID,
 	tasks: &Tasks<Task>,
 	g: &Gate,
-	show: Option<Source>,
-	steam: &[Option2],
-	apps: &[Option2],
 ) -> anyhow::Result<()> {
 	hint(
 		layout,
@@ -184,7 +162,7 @@ fn fill(
 		!g.enabled, tasks, Task::SetEnabled(false),
 	)?;
 
-	hint(layout, parser_state, doc_params, root, "Ігри (натисни, щоб додати або прибрати):")?;
+	hint(layout, parser_state, doc_params, root, "Ігри (натисни, щоб прибрати):")?;
 	let cards = row(layout, root)?;
 	for (i, name) in gate::candidates(&g.games).iter().enumerate() {
 		choice_button(
@@ -192,48 +170,28 @@ fn fill(
 			g.games.contains(name), tasks, Task::ToggleGame(name.clone()),
 		)?;
 	}
-	// what was picked from Steam / the apps list: tap to remove
-	if !g.picks.is_empty() {
-		hint(layout, parser_state, doc_params, root, "Обрані (натисни, щоб прибрати):")?;
-		let chosen = row(layout, root)?;
-		for (i, p) in g.picks.iter().enumerate() {
-			choice_button(
-				layout, parser_state, doc_params, chosen, &format!("ps_pick_{i}"), &p.label,
-				true, tasks, Task::RemovePick(i),
-			)?;
-		}
+	for (i, p) in g.picks.iter().enumerate() {
+		choice_button(
+			layout, parser_state, doc_params, cards, &format!("ps_pick_{i}"), &p.label,
+			true, tasks, Task::RemovePick(i),
+		)?;
 	}
 
 	let src = row(layout, root)?;
 	choice_button(
 		layout, parser_state, doc_params, src, "ps_src_steam", "Обрати зі Steam",
-		show == Some(Source::Steam), tasks, Task::Show(Source::Steam),
+		false, tasks, Task::Go(Kind::Steam),
 	)?;
 	choice_button(
 		layout, parser_state, doc_params, src, "ps_src_apps", "Обрати із застосунків",
-		show == Some(Source::Apps), tasks, Task::Show(Source::Apps),
+		false, tasks, Task::Go(Kind::Apps),
 	)?;
-	if let Some(s) = show {
-		let list = if s == Source::Steam { steam } else { apps };
-		let pfx = if s == Source::Steam { "ps_s" } else { "ps_a" };
-		let cards = row(layout, root)?;
-		if list.is_empty() {
-			hint(layout, parser_state, doc_params, cards, "Список порожній.")?;
-		}
-		for (i, o) in list.iter().enumerate() {
-			let pick = Pick { label: o.label.clone(), patterns: o.patterns.clone() };
-			choice_button(
-				layout, parser_state, doc_params, cards, &format!("{pfx}_{i}"), &o.label,
-				g.picks.contains(&pick), tasks, Task::AddPick(pick),
-			)?;
-		}
-	}
 	hint(
 		layout,
 		parser_state,
 		doc_params,
 		root,
-		"Гру можна обрати зі Steam або зі списку застосунків. Вона вважається запущеною, поки працює її процес.",
+		"Відкриється розділ «Ігри» або «Застосунки». Натисни на плитку гри: вона додасться сюди, а гру не буде запущено.",
 	)?;
 	Ok(())
 }
