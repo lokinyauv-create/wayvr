@@ -124,7 +124,7 @@
 
   <elements>
     <div gap="4">
-      <div flex_wrap="wrap" justify_content="stretch" gap="4" id="settings_root" width="100%">
+      <div flex_direction="column" gap="6" id="settings_root" width="100%">
         <!-- filled-in at runtime -->
       </div>
     </div>
