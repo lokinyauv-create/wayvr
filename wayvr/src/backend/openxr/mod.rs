@@ -117,6 +117,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
     app.late_init();
 
+    let mut hmd_placed = false;
     let mut playspace_mover = playspace::PlayspaceMover::new();
 
     let mut blocker = app
@@ -300,6 +301,11 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             blocker.update(&mut app);
         }
 
+        if !hmd_placed && app.input_state.hmd.translation.y > 0.3 {
+            hmd_placed = true;
+            overlays.place_for_hmd(&mut app);
+        }
+
         if app
             .input_state
             .pointers
@@ -319,7 +325,23 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                 .enqueue(TaskType::Overlay(OverlayTask::ToggleDashboard));
         }
 
+        // The hands and the headset were located under the offset of the last frame; the space may be moved
+        // right here, and the layers are put in the moved space. Bring the poses along, or everything that
+        // follows a hand (the watch, controller and tracker models) trails by one step of the move.
+        let located_under = playspace::offset_now();
         playspace_mover.update(&mut overlays, &mut app);
+        let moved = playspace::offset_now();
+        if moved != located_under {
+            let d = moved.inverse() * located_under;
+            app.input_state.hmd = d * app.input_state.hmd;
+            for p in &mut app.input_state.pointers {
+                p.pose = d * p.pose;
+                p.raw_pose = d * p.raw_pose;
+            }
+            for g in input_source.grip_poses.iter_mut().flatten() {
+                *g = d * *g;
+            }
+        }
 
         for o in overlays.values_mut() {
             o.after_input(&mut app)?;

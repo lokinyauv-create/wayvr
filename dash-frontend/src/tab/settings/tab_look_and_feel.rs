@@ -23,14 +23,6 @@ use crate::{
 enum Task {
 	OpenColorPalettes,
 	OpenThemeEditor,
-	/// "Сакура" / "Фіолет" (flat looks), or "" = the standard one (the palette that was used before)
-	SetLook(&'static str),
-}
-
-const SAKURA: &str = "Сакура";
-
-fn prev_palette_path() -> std::path::PathBuf {
-	wlx_common::config_io::get_config_root().join("look_before_sakura.txt")
 }
 
 pub struct State {
@@ -60,30 +52,6 @@ impl State {
 						},
 					);
 				}
-				Task::SetLook(look) => {
-					let cur = par.general_config.color_palette.to_string();
-					let cur_flat = wlx_common::palette::is_flat_palette(&cur);
-					let new = if !look.is_empty() {
-						if !cur_flat {
-							let _ = std::fs::write(prev_palette_path(), &cur);
-						}
-						look.to_string()
-					} else if cur_flat {
-						std::fs::read_to_string(prev_palette_path())
-							.ok()
-							.map(|s| s.trim().to_string())
-							.filter(|s| !s.is_empty() && !wlx_common::palette::is_flat_palette(s))
-							.unwrap_or_else(|| "Lokinya".to_string())
-					} else {
-						cur
-					};
-					let mut globals = par.layout.state.globals.get();
-					globals.palette = wlx_common::palette::load_palette(&new);
-					par.general_config.color_palette = new.into();
-					par.layout.tasks.push(wgui::layout::LayoutTask::RefreshPalette);
-					self.frontend_tasks.push(crate::frontend::FrontendTask::SetTab(crate::tab::TabType::Settings));
-					par.config_change_kind.replace(wlx_common::dash_interface::ConfigChangeKind::WguiColorPaletteChange);
-				}
 				Task::OpenThemeEditor => {
 					theme_editor::mount_popup(
 						self.frontend_tasks.clone(),
@@ -109,19 +77,6 @@ impl State {
 			"APP_SETTINGS.LOOK_AND_FEEL",
 			"@/dashboard/palette.svg",
 		)?;
-		// the look: standard or "Сакура" (flat, pastel); the choice is the palette, so it is saved
-		{
-			let cur = par.mp.config.color_palette.to_string();
-			super::tab_controllers::hint(par.mp.layout, par.mp.parser_state, par.mp.doc_params, c, "Вигляд:")?;
-			let r = super::tab_controllers::row(par.mp.layout, c)?;
-			for (id, text, look) in [("look_standard", "Стандартний", ""), ("look_sakura", "Сакура", SAKURA), ("look_violet", "Фіолет", "Фіолет")] {
-				let selected = if look.is_empty() { !wlx_common::palette::is_flat_palette(&cur) } else { cur == look };
-				super::tab_controllers::choice_button(
-					par.mp.layout, par.mp.parser_state, par.mp.doc_params, r, id, text,
-					selected, &tasks, Task::SetLook(look),
-				)?;
-			}
-		}
 		create_color_palettes_button(par.mp, c, tasks.clone(), &popup)?;
 		create_theme_editor_button(par.mp, c, tasks.clone())?;
 		options_dropdown::<wlx_common::locale::Language>(par.mp, c, &SettingType::Language)?;

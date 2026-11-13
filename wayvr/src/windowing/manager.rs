@@ -1143,6 +1143,27 @@ impl<T> OverlayWindowManager<T> {
         }
     }
 
+    /// The first moment the headset position is known: everything that was placed relative to the head
+    /// before that (restored layout at start-up) was put around the stage origin, i.e. on the floor.
+    /// Place it again around the real head.
+    pub fn place_for_hmd(&mut self, app: &mut AppState) {
+        if self.current_set.is_some() {
+            let hmd = snap_upright(app.input_state.hmd, Vec3A::Y);
+            app.anchor = hmd * self.anchor_local;
+        }
+        for o in self.overlays.values_mut() {
+            let follows_hand = o
+                .config
+                .active_state
+                .as_ref()
+                .is_some_and(|s| matches!(s.positioning, Positioning::FollowHand { .. }));
+            if o.config.is_active() && !follows_hand {
+                o.config.reset(app, false);
+            }
+        }
+        log::info!("Overlays placed around the headset (first valid head position)");
+    }
+
     pub fn show_hide(&mut self, app: &mut AppState) {
         if self.current_set.is_none() {
             let hmd = snap_upright(app.input_state.hmd, Vec3A::Y);
