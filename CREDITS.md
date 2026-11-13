@@ -4,7 +4,8 @@ Everything in these looks was **created by Claude (AI, Anthropic)** at the reque
 
 | Resource | Source | License |
 |---|---|---|
-| `dash-frontend/assets/dashboard/sakura_branch.svg` (cherry blossom branch) | drawn from scratch as vector shapes by Claude | free to use (CC0 1.0 dedication; same as the rest of this repository's code under its own license) |
+| `dash-frontend/assets/dashboard/sakura_branch_gdj.svg` (cherry blossom branch used in the panel corner) | [«Cherry Blossoms» by GDJ, Openclipart #254453](https://openclipart.org/detail/254453/cherry-blossoms) (downloaded 2026-11-13). Only recoloured: the black branch to plum brown, pure white to soft pink | Public Domain (Openclipart: "100% Public Domain" / CC0) |
+| `dash-frontend/assets/dashboard/sakura_branch.svg` (older own branch, unused now) | drawn from scratch by Claude | CC0 1.0 |
 | `dash-frontend/assets/dashboard/sakura_flower.svg` (flower) | drawn from scratch by Claude | CC0 1.0 |
 | `dash-frontend/assets/dashboard/sakura_petals.svg` (petals) | drawn from scratch by Claude | CC0 1.0 |
 | Colour palettes «Сакура», «Фіолет» (`wgui/src/palette.rs`) | chosen by Claude, colours only | no third-party material |
