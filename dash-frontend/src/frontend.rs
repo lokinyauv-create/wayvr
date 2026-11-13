@@ -41,6 +41,19 @@ use crate::{
 	views,
 };
 
+pub struct KeptTab<T> {
+	wrapper: WidgetID,
+	tab: Box<dyn Tab<T>>,
+	built_at: std::time::Instant,
+}
+
+/// Kept tabs older than this are rebuilt when opened again (refreshes game lists and so on)
+const KEPT_TAB_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(180);
+
+fn is_kept(t: TabType) -> bool {
+	matches!(t, TabType::Apps | TabType::Games | TabType::Settings | TabType::Monado)
+}
+
 pub struct FrontendWidgets {
 	id_label_time: WidgetID,
 	id_rect_content: WidgetID,
@@ -64,6 +77,11 @@ pub struct Frontend<T> {
 	petal_clock: Option<std::time::Instant>,
 
 	current_tab: Option<Box<dyn Tab<T>>>,
+	current_type: Option<TabType>,
+	current_wrapper: Option<WidgetID>,
+	current_built_at: std::time::Instant,
+	/// Heavy tabs that stay alive (hidden) while another tab is shown: scroll, sub-tab and lists survive
+	kept_tabs: std::collections::HashMap<TabType, KeptTab<T>>,
 	side_buttons: Vec<(TabType, Rc<ComponentButton>)>,
 
 	pub tasks: FrontendTasks,
@@ -186,6 +204,10 @@ impl<T: 'static> Frontend<T> {
 			state,
 			petal_clock: None,
 			current_tab: None,
+			current_type: None,
+			current_wrapper: None,
+			current_built_at: std::time::Instant::now(),
+			kept_tabs: Default::default(),
 			side_buttons: Vec::with_capacity(TabType::COUNT),
 			globals,
 			tasks,
@@ -482,7 +504,35 @@ impl<T: 'static> Frontend<T> {
 	fn set_tab(&mut self, data: &mut T, tab_type: TabType) -> anyhow::Result<()> {
 		log::info!("Setting tab to {tab_type:?}");
 		let widget_content = self.state.fetch_widget(&self.layout.state, "content")?;
-		self.layout.remove_children(widget_content.id);
+
+		// opening the tab that is already shown = rebuild everything (palette / look changes use this)
+		let refresh = self.current_type == Some(tab_type);
+
+		// put the old tab away: heavy ones are hidden and kept, the rest are destroyed
+		if let (Some(old_type), Some(tab), Some(wrapper)) =
+			(self.current_type.take(), self.current_tab.take(), self.current_wrapper.take())
+		{
+			if is_kept(old_type) && !refresh {
+				self.layout.alterables.set_widget_visible(wrapper, false);
+				let built_at = self.current_built_at;
+				self.kept_tabs.insert(old_type, KeptTab { wrapper, tab, built_at });
+			} else {
+				drop(tab);
+				self.layout.remove_widget(wrapper);
+			}
+		}
+		if refresh {
+			for (_, k) in std::mem::take(&mut self.kept_tabs) {
+				self.layout.remove_widget(k.wrapper);
+			}
+		} else if self
+			.kept_tabs
+			.get(&tab_type)
+			.is_some_and(|k| k.built_at.elapsed() > KEPT_TAB_MAX_AGE)
+			&& let Some(k) = self.kept_tabs.remove(&tab_type)
+		{
+			self.layout.remove_widget(k.wrapper);
+		}
 
 		let padding = tab_type.get_preferred_padding();
 		self.layout.tasks.push(LayoutTask::SetWidgetStyle(
@@ -502,17 +552,41 @@ impl<T: 'static> Frontend<T> {
 
 		self.set_tab_title(tab_translation, icon_path)?;
 
-		let tab: Box<dyn Tab<T>> = match tab_type {
-			TabType::Welcome => Box::new(TabWelcome::new(self, widget_content.id, data)?),
-			TabType::Home => Box::new(TabHome::new(self, widget_content.id, data)?),
-			TabType::Apps => Box::new(TabApps::new(self, widget_content.id, data)?),
-			TabType::Games => Box::new(TabGames::new(self, widget_content.id)?),
-			TabType::Monado => Box::new(TabMonado::new(self, widget_content.id)?),
-			TabType::Settings => Box::new(TabSettings::new(self, widget_content.id, data)?),
-			TabType::Donate => Box::new(TabDonate::new(self, widget_content.id, data)?),
-		};
-
-		self.current_tab = Some(tab);
+		if let Some(k) = self.kept_tabs.remove(&tab_type) {
+			self.layout.alterables.set_widget_visible(k.wrapper, true);
+			self.layout.mark_redraw();
+			self.current_wrapper = Some(k.wrapper);
+			self.current_built_at = k.built_at;
+			self.current_tab = Some(k.tab);
+		} else {
+			let (wrapper, _) = self.layout.add_child(
+				widget_content.id,
+				wgui::widget::div::WidgetDiv::create(),
+				taffy::Style {
+					flex_direction: taffy::FlexDirection::Column,
+					gap: taffy::prelude::length(8.0_f32),
+					size: taffy::Size {
+						width: taffy::prelude::percent(1.0),
+						height: taffy::prelude::percent(1.0),
+					},
+					..Default::default()
+				},
+			)?;
+			let parent = wrapper.id;
+			let tab: Box<dyn Tab<T>> = match tab_type {
+				TabType::Welcome => Box::new(TabWelcome::new(self, parent, data)?),
+				TabType::Home => Box::new(TabHome::new(self, parent, data)?),
+				TabType::Apps => Box::new(TabApps::new(self, parent, data)?),
+				TabType::Games => Box::new(TabGames::new(self, parent)?),
+				TabType::Monado => Box::new(TabMonado::new(self, parent)?),
+				TabType::Settings => Box::new(TabSettings::new(self, parent, data)?),
+				TabType::Donate => Box::new(TabDonate::new(self, parent, data)?),
+			};
+			self.current_wrapper = Some(parent);
+			self.current_built_at = std::time::Instant::now();
+			self.current_tab = Some(tab);
+		}
+		self.current_type = Some(tab_type);
 
 		let mut common = CallbackDataCommon {
 			state: &self.layout.state,
