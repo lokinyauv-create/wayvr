@@ -75,7 +75,7 @@ impl View {
 
 	fn mount_image(&self, layout: &mut Layout, glyph: &CustomGlyphData, landscape: bool) -> anyhow::Result<()> {
 		let image = WidgetImage::create(WidgetImageParams {
-			round: WLength::Units(6.0),
+			round: WLength::Units(if wgui::theme::is_flat() { 14.0 } else { 6.0 }),
 			glyph_data: Some(glyph.clone()),
 			..Default::default()
 		});
@@ -180,13 +180,26 @@ impl View {
 	}
 
 	pub fn new(params: Params) -> anyhow::Result<Self> {
+		let flat = wgui::theme::is_flat();
 		let (widget_button, button) = components::button::construct(
 			params.ess,
 			components::button::Params {
-				color: Some(drawing::Color::new(1.0, 1.0, 1.0, 0.0).into()),
-				border_color: Some(BORDER_COLOR_DEFAULT.into()),
-				hover_border_color: Some(BORDER_COLOR_HOVERED.into()),
-				round: WLength::Units(8.0),
+				color: Some(if flat {
+					wgui::color::WguiColorName::BackgroundContrast.to_wgui_color()
+				} else {
+					drawing::Color::new(1.0, 1.0, 1.0, 0.0).into()
+				}),
+				border_color: Some(if flat {
+					wgui::color::WguiColorName::Outline.to_wgui_color()
+				} else {
+					BORDER_COLOR_DEFAULT.into()
+				}),
+				hover_border_color: Some(if flat {
+					wgui::color::WguiColorName::Primary.to_wgui_color()
+				} else {
+					BORDER_COLOR_HOVERED.into()
+				}),
+				round: WLength::Units(if flat { 18.0 } else { 8.0 }),
 				border: 2.0,
 				tooltip: Some(TooltipInfo {
 					side: TooltipSide::Bottom,
@@ -222,6 +235,7 @@ impl View {
 			},
 		)?;
 
+		if !flat {
 		let rect_gradient = |color: drawing::Color, color2: drawing::Color, round: f32| {
 			rectangle::WidgetRectangle::create(rectangle::WidgetRectangleParams {
 				color: color.into(),
@@ -288,6 +302,8 @@ impl View {
 			),
 			rect_gradient_style(taffy::AlignSelf::END, 0.05),
 		)?;
+
+		}
 
 		let id_loading = wgui_simple::create_loading(wgui_simple::CreateLoadingParams {
 			layout: params.ess.layout,

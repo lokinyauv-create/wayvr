@@ -220,7 +220,7 @@ impl ComponentButton {
 	}
 
 	pub fn set_color(&self, common: &mut CallbackDataCommon, color: WguiColor) {
-		let gradient_intensity = common.state.theme.gradient_intensity;
+		let gradient_intensity = common.state.theme.gradient();
 
 		let Some(mut rect) = common.state.widgets.get_as::<WidgetRectangle>(self.data.id_rect) else {
 			return;
@@ -268,7 +268,7 @@ impl ComponentButton {
 
 		let gradient_intensity = {
 			let theme = &common.state.theme;
-			theme.gradient_intensity
+			theme.gradient()
 		};
 
 		let state = self.state.clone();
@@ -368,7 +368,7 @@ fn anim_hover(
 
 	let globals = common.globals();
 
-	let gradient_intensity = common.state.theme.gradient_intensity;
+	let gradient_intensity = common.state.theme.gradient();
 
 	//let t = Mat4::from_scale(Vec3::splat(1.0 + pos * 0.5)) * Mat4::from_rotation_z(pos * 1.0);
 
@@ -584,7 +584,7 @@ pub fn construct(ess: &mut ConstructEssentials, params: Params) -> anyhow::Resul
 
 	let sticky_border_color = params.sticky_border_color.unwrap_or(DEFAULT_STICKY_BORDER_COLOR);
 
-	let gradient_intensity = theme.gradient_intensity;
+	let gradient_intensity = theme.gradient();
 
 	drop(globals);
 

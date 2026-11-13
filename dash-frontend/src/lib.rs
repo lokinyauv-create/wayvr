@@ -1,6 +1,6 @@
 mod assets;
 pub mod frontend;
-mod tab;
+pub mod tab;
 mod test;
 mod util;
 mod various;

@@ -351,7 +351,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 						.create_gfx_command_buffer(CommandBufferUsage::OneTimeSubmit)
 						.unwrap();
 					cmd_buf
-						.begin_rendering(tgt, WGfxClearMode::Clear([0.0, 0.0, 0.0, 0.1]))
+						.begin_rendering(tgt, WGfxClearMode::Clear(if std::env::var("SHOT").is_ok() { [0.42, 0.42, 0.46, 1.0] } else { [0.0, 0.0, 0.0, 0.1] }))
 						.unwrap();
 
 					let layout = testbed.layout();
@@ -386,6 +386,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 					cmd_buf.end_rendering().unwrap();
 
+					// SHOT=file.png [SHOT_FRAME=n]: save this frame to a file and quit (previews without a headset)
+					let shot = std::env::var("SHOT").ok().filter(|_| {
+						frame_index >= std::env::var("SHOT_FRAME").ok().and_then(|s| s.parse().ok()).unwrap_or(40)
+					});
+					let shot_buf = shot.as_ref().map(|_| {
+						let buf = vulkano::buffer::Buffer::new_slice::<u8>(
+							gfx.memory_allocator.clone(),
+							vulkano::buffer::BufferCreateInfo {
+								usage: vulkano::buffer::BufferUsage::TRANSFER_DST,
+								..Default::default()
+							},
+							vulkano::memory::allocator::AllocationCreateInfo {
+								memory_type_filter: vulkano::memory::allocator::MemoryTypeFilter::PREFER_HOST
+									| vulkano::memory::allocator::MemoryTypeFilter::HOST_RANDOM_ACCESS,
+								..Default::default()
+							},
+							(swapchain_size[0] * swapchain_size[1] * 4) as u64,
+						)
+						.unwrap();
+						cmd_buf
+							.command_buffer
+							.copy_image_to_buffer(vulkano::command_buffer::CopyImageToBufferInfo::image_buffer(
+								images[image_index as usize].image().clone(),
+								buf.clone(),
+							))
+							.unwrap();
+						buf
+					});
+
 					let cmd_buf = cmd_buf.build().unwrap();
 
 					acquire_future
@@ -399,6 +428,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 						.unwrap()
 						.wait(None)
 						.unwrap();
+
+					if let (Some(path), Some(buf)) = (shot, shot_buf) {
+						let data = buf.read().unwrap();
+						let (w, h) = (swapchain_size[0], swapchain_size[1]);
+						let mut rgba = Vec::with_capacity(data.len());
+						for px in data.chunks_exact(4) {
+							rgba.extend_from_slice(&[px[2], px[1], px[0], 255]); // swapchain is BGRA
+						}
+						image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
+						println!("saved {path}");
+						std::process::exit(0);
+					}
 				}
 
 				profiler.end();
@@ -471,7 +512,7 @@ fn swapchain_create_info(
 		present_mode,
 		image_format: format,
 		image_extent: extent,
-		image_usage: ImageUsage::COLOR_ATTACHMENT,
+		image_usage: ImageUsage::COLOR_ATTACHMENT | ImageUsage::TRANSFER_SRC,
 		image_color_space: color_space,
 		composite_alpha,
 		..Default::default()

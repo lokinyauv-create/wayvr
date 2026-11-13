@@ -59,7 +59,7 @@ pub fn parse_component_tabs<'a>(
 								&attrib.attrib,
 								&attrib.value,
 								&mut round,
-								ctx.layout.state.theme.rounding_mult,
+								ctx.layout.state.theme.rounding(),
 							);
 						}
 						"color" => {

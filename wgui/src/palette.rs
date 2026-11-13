@@ -86,6 +86,7 @@ const fn hex(hex: &str) -> drawing::Color {
 
 pub static PALETTES: &[(&str, &WguiColorPalette)] = &[
 	("Lokinya", LOKINYA),
+	("Сакура", SAKURA),
 	("Default", DEFAULT),
 	("Ayu Dusk", AYU),
 	("Catppuccin", CATPPUCCIN),
@@ -137,6 +138,29 @@ static LOKINYA: &WguiColorPalette = &WguiColorPalette {
 		hex("#514060"), // Outline
 		hex("#150027"), // Shadow
 		hex("#FFFFFF"), // Highlight
+	],
+};
+
+// "Сакура": soft pastel pink / lavender, flat, light (the flat look is switched on by this name)
+static SAKURA: &WguiColorPalette = &WguiColorPalette {
+	colors: [
+		hex("#E995B4"), // Primary: sakura pink
+		hex("#432032"), // OnPrimary
+		hex("#8F74CC"), // Secondary: lavender
+		hex("#F8ECF2"), // OnSecondary
+		hex("#EDB39E"), // Tertiary: peach
+		hex("#432019"), // OnTertiary
+		hex("#D45671"), // Danger
+		hex("#FBEEF2"), // OnDanger
+		hex("#EBCAD8"), // Background: dusty pastel pink (not white)
+		hex("#4E2B3E"), // OnBackground: dark plum
+		hex("#E2B9CB"), // BackgroundVariant
+		hex("#7C5468"), // OnBackgroundVariant
+		hex("#F4DEE7"), // BackgroundContrast: tiles, soft cream-pink
+		hex("#4E2B3E"), // OnBackgroundContrast
+		hex("#D6A5BC"), // Outline
+		hex("#B98AA0"), // Shadow
+		hex("#F4DEE7"), // Highlight (soft, never pure white)
 	],
 };
 

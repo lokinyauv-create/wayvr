@@ -60,7 +60,7 @@ pub fn parse_component_button<'a>(
 					key,
 					value,
 					&mut round,
-					ctx.layout.state.theme.rounding_mult,
+					ctx.layout.state.theme.rounding(),
 				);
 			}
 			"color" => {

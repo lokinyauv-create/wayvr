@@ -29,6 +29,16 @@ impl TestbedDashboard {
 			color_palette: &palette_name,
 			executor: executor.clone(),
 		})?;
+		// DASH_TAB=home|apps|games|settings: open that tab at start (for preview screenshots)
+		let tab = match std::env::var("DASH_TAB").unwrap_or_default().as_str() {
+			"apps" => Some(dash_frontend::tab::TabType::Apps),
+			"games" => Some(dash_frontend::tab::TabType::Games),
+			"settings" => Some(dash_frontend::tab::TabType::Settings),
+			_ => None,
+		};
+		if let Some(tab) = tab {
+			frontend.tasks.push(frontend::FrontendTask::SetTab(tab));
+		}
 		Ok(Self { frontend, executor })
 	}
 }

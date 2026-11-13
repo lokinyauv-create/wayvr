@@ -9,7 +9,13 @@ use wgui::{
 
 use crate::config_io;
 
+/// Themes that use the flat look (no gradients / glossy highlights)
+pub fn is_flat_palette(name: &str) -> bool {
+	name == "Сакура"
+}
+
 pub fn load_palette(want_palette: &str) -> WguiColorPalette {
+	wgui::theme::set_flat(is_flat_palette(want_palette));
 	if is_custom_palette(want_palette) {
 		if let Ok(palette) = load_custom_palette(want_palette).log_warn("Could not load custom color palette") {
 			return palette;

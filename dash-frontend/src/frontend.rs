@@ -357,6 +357,19 @@ impl<T: 'static> Frontend<T> {
 
 		rect.params.color = rect.params.color.with_alpha(alpha1);
 		rect.params.color2 = rect.params.color2.with_alpha(alpha2);
+		let flat = wgui::theme::is_flat();
+		rect.params.gradient = if flat {
+			wgui::drawing::GradientMode::None
+		} else {
+			wgui::drawing::GradientMode::Vertical
+		};
+		drop(rect);
+		// glossy decorations of the dashboard: hidden in the flat look
+		for id in ["rect_radial", "bottom_shade_l", "bottom_shade_r", "bottom_shine"] {
+			if let Ok(w) = self.state.get_widget_id(id) {
+				self.layout.alterables.set_widget_visible(w, !flat);
+			}
+		}
 
 		Ok(())
 	}

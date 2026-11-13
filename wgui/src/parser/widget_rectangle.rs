@@ -47,7 +47,7 @@ pub fn parse_widget_rectangle<'a>(
 					key,
 					value,
 					&mut params.round,
-					ctx.layout.state.theme.rounding_mult,
+					ctx.layout.state.theme.rounding(),
 				);
 			}
 			"border" => {
