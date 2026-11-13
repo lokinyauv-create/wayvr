@@ -1,4 +1,4 @@
-//! Where the VIVE trackers are, for drawing their 3D models (see `controllers.rs`).
+//! Where the real VIVE trackers are (the real pose, so the model lies on the physical tracker), for drawing their 3D models (see `controllers.rs`).
 //!
 //! On Monado the "Калібрування трекерів" program (fbt-calibrator) has a bridge inside the
 //! runtime that publishes every device's pose to `/dev/shm/fbtcal-devices-v2`: the real one and
@@ -92,7 +92,7 @@ impl TrackerFeed {
             }
             match kind {
                 KIND_HMD => head = Some(pose(&buf, at + 88)),
-                KIND_TRACKER => trackers.push(pose(&buf, at + 144)),
+                KIND_TRACKER => trackers.push(pose(&buf, at + 88)),
                 _ => {}
             }
         }

@@ -1200,18 +1200,31 @@ impl<T> OverlayWindowManager<T> {
         let (Some(w), Some(t)) = (self.lookup(WATCH_NAME), self.lookup(crate::overlays::trackers::TRACKERS_NAME)) else {
             return;
         };
-        let Some(wc) = self.overlays.get(w) else { return };
-        let cur = wc
+        // size in meters of an overlay whose longer side is `s` and whose picture is `ext` pixels
+        fn world_size(s: f32, ext: [u32; 2]) -> glam::Vec2 {
+            let (x, y) = (ext[0].max(1) as f32, ext[1].max(1) as f32);
+            if x >= y { glam::Vec2::new(s, s * y / x) } else { glam::Vec2::new(s * x / y, s) }
+        }
+        let Some(wd) = self.overlays.get_mut(w) else { return };
+        let cur = wd
             .config
             .active_state
             .as_ref()
             .and_then(|s| s.saved_transform)
-            .unwrap_or(wc.config.default_state.transform);
-        let Some(tc) = self.overlays.get_mut(t) else { return };
-        tc.config.default_state.transform = cur
-            * glam::Affine3A::from_translation(glam::Vec3::new(-crate::overlays::trackers::SLIDE_OUT, 0.0, 0.0));
-        if let Some(s) = tc.config.active_state.as_mut() {
-            s.saved_transform = None;
+            .unwrap_or(wd.config.default_state.transform);
+        let Some(wext) = wd.config.backend.frame_meta().map(|m| m.extent) else { return };
+        let Some(td) = self.overlays.get_mut(t) else { return };
+        let Some(text) = td.config.backend.frame_meta().map(|m| m.extent) else { return };
+        let s = crate::windowing::window::scalar_scale(&cur);
+        let ww = world_size(s, wext);
+        let pw = world_size(s, text);
+        // right next to the watch's edge on the forearm side, a small gap between, centred
+        let gap = 0.004;
+        let dx = (ww.x * 0.5 + pw.x * 0.5 + gap) / s;
+        let dy = 0.0; // centred on the watch
+        td.config.default_state.transform = cur * glam::Affine3A::from_translation(glam::Vec3::new(-dx, dy, 0.0));
+        if let Some(st) = td.config.active_state.as_mut() {
+            st.saved_transform = None;
         }
     }
 
