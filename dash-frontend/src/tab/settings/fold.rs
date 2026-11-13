@@ -10,6 +10,27 @@ use wgui::{
 	parser::{Fetchable, ParseDocumentParams, ParserState, TemplateParams},
 };
 
+fn state_path() -> std::path::PathBuf {
+	wlx_common::config_io::get_config_root().join("settings_folds.json")
+}
+
+/// which folders were left open (by position), remembered between runs
+fn load_open() -> Vec<bool> {
+	std::fs::read_to_string(state_path())
+		.ok()
+		.and_then(|t| serde_json::from_str(&t).ok())
+		.unwrap_or_default()
+}
+
+fn save_open(all: &[(Rc<Cell<bool>>, Apply)]) {
+	let open: Vec<bool> = all.iter().map(|(f, _)| !f.get()).collect();
+	if let Ok(t) = serde_json::to_string(&open) {
+		let _ = std::fs::write(state_path(), t);
+	}
+}
+
+type Apply = Rc<dyn Fn(&mut CallbackDataCommon, bool)>;
+
 /// `root` holds the categories; the first two children of each are the title and the line under it.
 pub fn make_folders(
 	layout: &mut Layout,
@@ -18,7 +39,7 @@ pub fn make_folders(
 	root: WidgetID,
 	start_folded: bool,
 ) -> anyhow::Result<()> {
-	type Apply = Rc<dyn Fn(&mut CallbackDataCommon, bool)>;
+	let was_open = load_open();
 	let all: Rc<RefCell<Vec<(Rc<Cell<bool>>, Apply)>>> = Rc::default();
 	for (n, cat) in layout.child_widget_ids(root).into_iter().enumerate() {
 		let kids = layout.child_widget_ids(cat);
@@ -39,6 +60,7 @@ pub fn make_folders(
 		let open_mark = parser_state.get_widget_id(&open_id)?;
 		let shut_mark = parser_state.get_widget_id(&shut_id)?;
 
+		let start_folded = !was_open.get(n).copied().unwrap_or(!start_folded);
 		let folded = Rc::new(Cell::new(start_folded));
 		let apply: Apply = Rc::new({
 			let body = body.clone();
@@ -61,14 +83,12 @@ pub fn make_folders(
 			title,
 			EventListenerKind::MousePress,
 			Box::new(move |common, _data, (), ()| {
-				let open_it = all.borrow()[me].0.get();
-				// only one folder is open at a time: the others fold
-				for (i, (f, ap)) in all.borrow().iter().enumerate() {
-					let fold = if i == me { !open_it } else { true };
-					if f.get() != fold {
-						f.set(fold);
-						ap(common, fold);
-					}
+				let now = !all.borrow()[me].0.get();
+				{
+					let all = all.borrow();
+					all[me].0.set(now);
+					(all[me].1)(common, now);
+					save_open(&all);
 				}
 				Ok(EventResult::Consumed)
 			}),
