@@ -1,0 +1,8 @@
+{
+  "name": "Вийти",
+  "tooltip": "Вийти з VR: натисни двічі (перший раз — підтвердження, кнопка світиться 6 с)",
+  "icon": "exit-vr.svg",
+  "press": "./exit-vr.sh press",
+  "active": "./exit-vr.sh armed",
+  "interval_ms": 700
+}
