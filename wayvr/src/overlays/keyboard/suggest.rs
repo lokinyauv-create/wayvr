@@ -1,15 +1,15 @@
 //! Word suggestions for the virtual keyboard (completions + spelling fixes), Hunspell dictionaries.
 //!
 //! The dictionaries are not shipped: they are downloaded in the background from the open
-//! `wooorm/dictionaries` repository (uk, en) into `~/.local/share/wayvr/dictionaries/<lang>/` and
+//! `wooorm/dictionaries` repository (a language of the system keyboard: uk, en, de, ...) into `~/.local/share/wayvr/dictionaries/<lang>/` and
 //! refreshed every few days. Searching runs on its own thread, never on the render thread.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, SystemTime},
@@ -17,7 +17,8 @@ use std::{
 
 const SOURCE: &str = "https://raw.githubusercontent.com/wooorm/dictionaries/main/dictionaries";
 const REFRESH_EVERY: Duration = Duration::from_secs(4 * 24 * 3600);
-const LANGS: [&str; 2] = ["uk", "en"];
+/// languages the system keyboard has; only these are downloaded
+static WANTED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
 pub fn dict_dir() -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME")
@@ -50,6 +51,7 @@ pub struct Engine {
 }
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
+static TX: OnceLock<Sender<Req>> = OnceLock::new();
 
 pub fn engine() -> &'static Engine {
     ENGINE.get_or_init(|| {
@@ -60,15 +62,7 @@ pub fn engine() -> &'static Engine {
             .name("kbd-suggest".into())
             .spawn(move || worker(rx, s2))
             .ok();
-        let tx2 = tx.clone();
-        std::thread::Builder::new()
-            .name("kbd-dict-update".into())
-            .spawn(move || {
-                if download_if_needed() {
-                    let _ = tx2.send(Req::ReloadDicts);
-                }
-            })
-            .ok();
+        TX.get_or_init(|| tx.clone());
         Engine {
             tx: Mutex::new(tx),
             shared,
@@ -77,6 +71,27 @@ pub fn engine() -> &'static Engine {
 }
 
 impl Engine {
+    /// The system keyboard has this language: make sure its dictionary exists (downloaded in the
+    /// background, once, then refreshed every few days).
+    pub fn want(&self, lang: &'static str) {
+        {
+            let Ok(mut w) = WANTED.lock() else { return };
+            if w.contains(&lang) {
+                return;
+            }
+            w.push(lang);
+        }
+        let Some(tx) = TX.get().cloned() else { return };
+        std::thread::Builder::new()
+            .name("kbd-dict-update".into())
+            .spawn(move || {
+                if download_if_needed(lang) {
+                    let _ = tx.send(Req::ReloadDicts);
+                }
+            })
+            .ok();
+    }
+
     pub fn query(&self, lang: &'static str, word: &str) {
         if let Ok(tx) = self.tx.lock() {
             let _ = tx.send(Req::Query {
@@ -154,8 +169,7 @@ fn load_user() -> HashSet<String> {
 }
 
 fn worker(rx: Receiver<Req>, shared: Arc<Shared>) {
-    let mut langs: [Option<Lang>; 2] = [None, None];
-    let mut tried = [false; 2];
+    let mut langs: HashMap<&'static str, Option<Lang>> = HashMap::new();
     let mut user = load_user();
     while let Ok(mut req) = rx.recv() {
         // only the newest query matters
@@ -163,37 +177,27 @@ fn worker(rx: Receiver<Req>, shared: Arc<Shared>) {
             match (&req, &next) {
                 (Req::Query { .. }, Req::Query { .. }) => req = next,
                 (_, _) => {
-                    handle_req(req, &mut langs, &mut tried, &mut user, &shared);
+                    handle_req(req, &mut langs, &mut user, &shared);
                     req = next;
                 }
             }
         }
-        handle_req(req, &mut langs, &mut tried, &mut user, &shared);
+        handle_req(req, &mut langs, &mut user, &shared);
     }
 }
 
 fn handle_req(
     req: Req,
-    langs: &mut [Option<Lang>; 2],
-    tried: &mut [bool; 2],
+    langs: &mut HashMap<&'static str, Option<Lang>>,
     user: &mut HashSet<String>,
     shared: &Shared,
 ) {
     match req {
         Req::ReloadUser => *user = load_user(),
-        Req::ReloadDicts => {
-            *langs = [None, None];
-            *tried = [false; 2];
-        }
+        Req::ReloadDicts => langs.clear(),
         Req::Query { lang, word } => {
-            let Some(idx) = LANGS.iter().position(|l| *l == lang) else {
-                return;
-            };
-            if langs[idx].is_none() && !tried[idx] {
-                tried[idx] = true;
-                langs[idx] = load_lang(lang);
-            }
-            let out = langs[idx].as_ref().map_or_else(Vec::new, |l| suggestions(l, user, &word));
+            let entry = langs.entry(lang).or_insert_with(|| load_lang(lang));
+            let out = entry.as_ref().map_or_else(Vec::new, |l| suggestions(l, user, &word));
             if let Ok(mut r) = shared.result.lock() {
                 *r = (word, out);
             }
@@ -287,36 +291,27 @@ fn match_case(typed: &str, cand: &str) -> String {
     }
 }
 
-static DOWNLOADING: AtomicBool = AtomicBool::new(false);
-
-/// Downloads missing / old dictionaries. Returns true when something new arrived.
-fn download_if_needed() -> bool {
-    if DOWNLOADING.swap(true, Ordering::Relaxed) {
+/// Downloads a missing / old dictionary. Returns true when something new arrived.
+fn download_if_needed(code: &str) -> bool {
+    let dir = dict_dir().join(code);
+    let dic = dir.join("index.dic");
+    let age = std::fs::metadata(&dic)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok());
+    if age.is_some_and(|a| a < REFRESH_EVERY) {
         return false;
     }
-    let mut changed = false;
-    for code in LANGS {
-        let dir = dict_dir().join(code);
-        let dic = dir.join("index.dic");
-        let age = std::fs::metadata(&dic)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| SystemTime::now().duration_since(t).ok());
-        if age.is_some_and(|a| a < REFRESH_EVERY) {
-            continue;
+    match download_lang(code, &dir) {
+        Ok(()) => {
+            log::info!("Keyboard dictionary '{code}' updated");
+            true
         }
-        match download_lang(code, &dir) {
-            Ok(()) => {
-                log::info!("Keyboard dictionary '{code}' updated");
-                changed = true;
-            }
-            Err(e) => {
-                log::warn!("Keyboard dictionary '{code}' not updated: {e:#}");
-            }
+        Err(e) => {
+            log::warn!("Keyboard dictionary '{code}' not updated: {e:#}");
+            false
         }
     }
-    DOWNLOADING.store(false, Ordering::Relaxed);
-    changed
 }
 
 fn fetch(url: &str) -> anyhow::Result<Vec<u8>> {

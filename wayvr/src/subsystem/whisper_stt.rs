@@ -1,7 +1,11 @@
 use std::{
     fmt,
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -108,6 +112,8 @@ pub struct WhisperStt {
 
     last_error: Option<String>,
     unload_at: Instant,
+    /// loudness of the microphone right now (0..1), written by the capture thread
+    level: Arc<AtomicU32>,
 }
 
 pub enum PttProgress {
@@ -143,6 +149,7 @@ impl WhisperStt {
             completed_tx,
             last_error: None,
             unload_at: Instant::now() + UNLOAD_AFTER,
+            level: Arc::new(AtomicU32::new(0)),
         })
     }
 
@@ -174,11 +181,13 @@ impl WhisperStt {
         )?;
 
         let input_device_name = self.config.rodio_input_device_name.clone();
+        let level = Arc::clone(&self.level);
+        level.store(0, Ordering::Relaxed);
 
         let capture_thread = thread::Builder::new()
             .name("whisper-stt-rodio-capture".to_string())
             .spawn(move || {
-                rodio_capture_thread(audio_tx, stop_rx, input_device_name, ready_tx, progress_tx);
+                rodio_capture_thread(audio_tx, stop_rx, input_device_name, ready_tx, progress_tx, &level);
             })
             .map_err(|e| WhisperSttError::ThreadSpawn(e.to_string()))?;
 
@@ -282,6 +291,28 @@ impl WhisperStt {
         None
     }
 
+    /// Loudness of the microphone while recording (0..1)
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// The finished recognition, empty text included (`take_transcription` hides empty ones).
+    pub fn take_result(&mut self) -> Option<Result<String, String>> {
+        self.reap_finished_recognizers();
+        self.unload_at = Instant::now() + UNLOAD_AFTER;
+        if self.active.as_ref().is_some_and(|a| Instant::now() >= a.deadline)
+            && let Err(e) = self.stop_active_capture()
+        {
+            self.last_error = Some(e.to_string());
+        }
+        let r = self.completed_rx.try_recv().ok()?;
+        Some(r.map(normalize_transcript))
+    }
+
     pub fn should_unload(&self) -> bool {
         self.unload_at < Instant::now()
     }
@@ -367,12 +398,20 @@ fn recognizer_thread(
     }
 
     if audio.len() < min_samples {
+        log::info!("Voice: too short ({} samples), nothing to recognise", audio.len());
         let _ = completed_tx.send(Ok(String::new()));
         return;
     }
 
+    let t0 = Instant::now();
     match transcribe_audio(&ctx, &config, &audio) {
         Ok(text) => {
+            log::info!(
+                "Voice: recognised in {:.1} s (language {:?}): {:?}",
+                t0.elapsed().as_secs_f32(),
+                config.language,
+                text
+            );
             let _ = completed_tx.send(Ok(text));
         }
         Err(e) if !latest_partial.trim().is_empty() => {
@@ -427,6 +466,7 @@ fn rodio_capture_thread(
     input_device_name: Option<String>,
     ready_tx: mpsc::Sender<Result<(), String>>,
     progress_tx: mpsc::Sender<PttProgress>,
+    level: &AtomicU32,
 ) {
     let mut ready_tx = Some(ready_tx);
 
@@ -436,6 +476,7 @@ fn rodio_capture_thread(
         input_device_name,
         &mut ready_tx,
         progress_tx,
+        level,
     );
 
     if let Err(e) = result
@@ -451,6 +492,7 @@ fn run_rodio_capture(
     input_device_name: Option<String>,
     ready_tx: &mut Option<mpsc::Sender<Result<(), String>>>,
     progress_tx: mpsc::Sender<PttProgress>,
+    level: &AtomicU32,
 ) -> Result<(), WhisperSttError> {
     let builder = MicrophoneBuilder::new();
 
@@ -501,6 +543,7 @@ fn run_rodio_capture(
 
     let channels = mic.channels().get() as usize;
     let input_rate = mic.sample_rate().get() as usize;
+    log::info!("Voice: microphone opened, {channels} ch, {input_rate} Hz");
 
     if let Some(ready_tx) = ready_tx.take() {
         let _ = ready_tx.send(Ok(()));
@@ -513,6 +556,7 @@ fn run_rodio_capture(
     let chunk_input_samples = ((input_rate / 50).max(1)) * channels.max(1);
 
     let mut sent_samples: u32 = 0;
+    let mut peak: f32 = 0.0;
 
     'capture: loop {
         if stop_rx.try_recv().is_ok() {
@@ -542,8 +586,11 @@ fn run_rodio_capture(
         if !resampled_vec.is_empty() {
             let mut loudest_sample: f32 = 0.0;
             for sample in &resampled_vec {
-                loudest_sample = loudest_sample.max(*sample);
+                loudest_sample = loudest_sample.max(sample.abs());
             }
+            peak = peak.max(loudest_sample);
+            let old = f32::from_bits(level.load(Ordering::Relaxed));
+            level.store((loudest_sample.max(old * 0.85)).to_bits(), Ordering::Relaxed);
 
             let _ = progress_tx.send(PttProgress::VuVolume(loudest_sample));
             let _ = progress_tx.send(PttProgress::SentSamples(sent_samples));
@@ -555,6 +602,12 @@ fn run_rodio_capture(
         }
     }
 
+    log::info!(
+        "Voice: recording ended, {:.1} s of sound, loudest peak {:.3}{}",
+        f64::from(sent_samples) / WHISPER_SAMPLE_RATE as f64,
+        peak,
+        if peak < 0.01 { " (almost silence: the microphone does not hear)" } else { "" }
+    );
     Ok(())
 }
 
@@ -636,4 +689,59 @@ const fn ms_to_samples(ms: u64) -> usize {
 
 fn normalize_transcript(text: String) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod real_tests {
+    use super::*;
+
+    fn model() -> Option<PathBuf> {
+        let p = std::env::var_os("HOME").map(|h| {
+            PathBuf::from(h).join(".local/share/wayvr/whisper/ggml-large-v3-turbo-q8_0.bin")
+        })?;
+        p.is_file().then_some(p)
+    }
+
+    /// Records from the default microphone for `MIC_SECONDS` (default 5) and recognises it.
+    /// `cargo test -p wayvr real_microphone -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a microphone and a person speaking"]
+    fn real_microphone() {
+        let Some(model) = model() else { return };
+        let secs: u64 = std::env::var("MIC_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(5);
+        let mut w = WhisperStt::new(model).unwrap();
+        w.set_language(&std::env::var("MIC_LANG").unwrap_or_else(|_| "uk".into()));
+        let _p = w.ptt_start().unwrap();
+        eprintln!("SPEAK NOW ({secs} s)");
+        std::thread::sleep(Duration::from_secs(secs));
+        w.ptt_end().unwrap();
+        let t = Instant::now();
+        loop {
+            if let Some(text) = w.take_transcription() {
+                eprintln!("RESULT: {text:?}");
+                break;
+            }
+            if t.elapsed() > Duration::from_secs(60) {
+                eprintln!("RESULT: none (last error {:?})", w.last_error);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Recognises a 16 kHz mono s16le raw file (`WAV_RAW`).
+    #[test]
+    #[ignore = "needs a recording"]
+    fn raw_file() {
+        let (Some(model), Some(path)) = (model(), std::env::var_os("WAV_RAW")) else { return };
+        let bytes = std::fs::read(path).unwrap();
+        let audio: Vec<f32> = bytes
+            .chunks_exact(2)
+            .map(|c| f32::from(i16::from_le_bytes([c[0], c[1]])) / 32768.0)
+            .collect();
+        let mut cfg = WhisperSttConfig::new(model.clone());
+        cfg.language = Some(std::env::var("MIC_LANG").unwrap_or_else(|_| "uk".into()));
+        let ctx = WhisperContext::new_with_params(&model, WhisperContextParameters::default()).unwrap();
+        eprintln!("RESULT: {:?}", transcribe_audio(&ctx, &cfg, &audio).unwrap());
+    }
 }

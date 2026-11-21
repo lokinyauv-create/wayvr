@@ -49,6 +49,7 @@ use wlx_common::{
 
 pub mod builder;
 mod layout;
+mod syslayouts;
 pub mod suggest;
 mod model_update;
 
@@ -63,6 +64,30 @@ pub fn request_chat_off() {
 pub const KEYBOARD_NAME: &str = "kbd";
 const AUTO_RELEASE_MODS: [KeyModifier; 5] = [SHIFT, CTRL, ALT, SUPER, ALTGR];
 const SYSTEM_LAYOUT_ALIASES: [&str; 5] = ["mozc", "pinyin", "hangul", "sayura", "unikey"];
+
+/// Dictionary / speech language of a layout, from its xkb name ("German") or code ("de").
+pub(super) fn lang_of(name: &str) -> &'static str {
+    let n = name.to_lowercase();
+    let n = n.split('(').next().unwrap_or("").trim();
+    let has = |keys: &[&str]| keys.iter().any(|k| n == *k || (n.contains(k) && k.len() > 3));
+    if has(&["ua", "ukrain"]) {
+        "uk"
+    } else if has(&["de", "german", "deutsch"]) {
+        "de"
+    } else if has(&["fr", "french"]) {
+        "fr"
+    } else if has(&["pl", "polish"]) {
+        "pl"
+    } else if has(&["es", "spanish"]) {
+        "es"
+    } else if has(&["it", "italian"]) {
+        "it"
+    } else if has(&["cz", "czech"]) {
+        "cs"
+    } else {
+        "en"
+    }
+}
 
 fn layout_file() -> std::path::PathBuf {
     wlx_common::config_io::get_config_root().join("keyboard_layout.txt")
@@ -102,17 +127,29 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         maybe_keymap = None;
     }
 
-    // EN <-> UK button works out of the box; the last chosen layout is remembered
-    let kb_layouts: Vec<Arc<str>> = if app.session.config.keyboard_layouts.is_empty() {
+    // the languages are the operating system's (KDE kxkbrc / GNOME / localectl); us + ua if nothing is known
+    let sys = syslayouts::start();
+    for l in &sys.layouts {
+        suggest::engine().want(lang_of(l));
+    }
+    let kb_layouts: Vec<Arc<str>> = if !sys.layouts.is_empty() {
+        sys.layouts.iter().map(|l| Arc::<str>::from(l.as_str())).collect()
+    } else if app.session.config.keyboard_layouts.is_empty() {
         vec!["us".into(), "ua".into()]
     } else {
         app.session.config.keyboard_layouts.clone()
     };
     #[cfg(feature = "whisper")]
     model_update::spawn_check(app.session.config.whisper_model.to_string());
-    let saved_idx = std::fs::read_to_string(layout_file())
-        .ok()
-        .and_then(|t| kb_layouts.iter().position(|l| **l == *t.trim()));
+    // the layout the system is in now wins over the last one remembered
+    let saved_idx = sys
+        .current
+        .filter(|c| *c < kb_layouts.len())
+        .or_else(|| {
+            std::fs::read_to_string(layout_file())
+                .ok()
+                .and_then(|t| kb_layouts.iter().position(|l| **l == *t.trim()))
+        });
 
     let default_state = KeyboardState {
         modifiers: 0,
@@ -134,6 +171,11 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         seen_version: 0,
         voice: VoiceState::Idle,
         voice_since: None,
+        voice_level: 0.0,
+        voice_note: None,
+        voice_pressed: None,
+        voice_heard: false,
+        voice_quiet_since: None,
         voice_text: None,
         clipboard_provider: make_clipboard(app),
     };
@@ -147,6 +189,9 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         wayland: app.feats.desktop_backend.is_wayland(),
         re_fcitx: Regex::new(r"^keyboard-([^-]+)(?:-([^-]+))?$").unwrap(),
         startup_switch: saved_idx.is_some(),
+        sys_seen: 0,
+        voice_ui_at: std::time::Instant::now(),
+        sys_expect: None,
         panel_lang: HashMap::new(),
         re_keymap: Regex::new(r"^([a-zA-Z][a-zA-Z0-9]*)(?:\(([^)]+)\))?$").unwrap(),
     };
@@ -200,6 +245,11 @@ struct KeyboardBackend {
     re_keymap: Regex,
     /// the first (restored) layout switch must not skip to the next layout when it is the one in use
     startup_switch: bool,
+    /// version of the system layout picture already applied
+    sys_seen: u64,
+    voice_ui_at: std::time::Instant,
+    /// a switch we asked the system for: do not take the stale answer for a change made elsewhere
+    sys_expect: Option<(usize, std::time::Instant)>,
     panel_lang: HashMap<KeyboardPanelKey, &'static str>,
 }
 
@@ -213,14 +263,7 @@ impl KeyboardBackend {
             create_keyboard_panel(app, keymap, self.default_state.take(), &self.wlx_layout)?;
 
         let id = self.layout_panels.insert(panel);
-        let lang = if keymap
-            .and_then(|k| k.get_name())
-            .is_some_and(|n| n.to_lowercase().contains("ukrain") || n == "ua")
-        {
-            "uk"
-        } else {
-            "en"
-        };
+        let lang = lang_of(keymap.and_then(|k| k.get_name()).unwrap_or(""));
         self.panel_lang.insert(id, lang);
         if let Some(p) = self.layout_panels.get_mut(id) {
             p.state.lang = lang;
@@ -397,23 +440,68 @@ impl OverlayBackend for KeyboardBackend {
         // speech from Whisper
         if self.panel().state.voice != VoiceState::Idle {
             let since = self.panel().state.voice_since;
-            let st = self.panel().state.voice;
             let mut changed = false;
-            if st == VoiceState::Recording && since.is_some_and(|t| t.elapsed().as_secs() > 35) {
-                // release was lost: the recording ended by itself
-                self.panel().state.voice = VoiceState::Processing;
+            if self.panel().state.voice == VoiceState::Recording {
+                let level = app.whisper_sst.as_ref().map_or(0.0, crate::subsystem::whisper_stt::WhisperStt::level);
+                let kb = &mut self.panel().state;
+                kb.voice_level = level;
+                if level > 0.04 {
+                    kb.voice_heard = true;
+                    kb.voice_quiet_since = None;
+                } else if kb.voice_heard && level < 0.02 && kb.voice_quiet_since.is_none() {
+                    kb.voice_quiet_since = Some(std::time::Instant::now());
+                }
+                let elapsed = since.map_or(0, |t| t.elapsed().as_secs());
+                let stop = if kb.voice_pressed.is_none()
+                    && kb.voice_quiet_since.is_some_and(|t| t.elapsed().as_millis() > 1400)
+                {
+                    log::info!("Voice: the speech ended, stopping");
+                    true
+                } else if !kb.voice_heard && elapsed >= 10 {
+                    log::warn!("Voice: no sound from the microphone for 10 s, stopping");
+                    true
+                } else {
+                    elapsed > 35
+                };
+                if stop {
+                    voice_stop(app, &mut self.panel().state);
+                }
                 changed = true;
+                if self.voice_ui_at.elapsed().as_millis() < 90 && !stop {
+                    changed = false;
+                } else {
+                    self.voice_ui_at = std::time::Instant::now();
+                }
             }
             if let Some(w) = app.whisper_sst.as_mut()
                 && self.panel().state.voice == VoiceState::Processing
-                && let Some(text) = w.take_transcription()
+                && let Some(res) = w.take_result()
             {
                 let kb = &mut self.panel().state;
                 kb.voice = VoiceState::Idle;
-                voice_result(kb, &text);
+                match res {
+                    Ok(text) if !text.trim().is_empty() => {
+                        log::info!("Voice: text for the keyboard: {text:?}");
+                        voice_result(kb, &text);
+                    }
+                    Ok(_) if !kb.voice_heard => {
+                        kb.voice_note = Some("Мікрофон не чує звуку — перевір, що він увімкнений і не заглушений".into());
+                    }
+                    Ok(_) => {
+                        kb.voice_note = Some("Звук був, але слів не розібрала — скажи ще раз, трохи довше".into());
+                    }
+                    Err(e) => {
+                        log::error!("Voice: recognition failed: {e}");
+                        kb.voice_note = Some(format!("Помилка розпізнавання: {e}"));
+                    }
+                }
                 changed = true;
-            } else if st == VoiceState::Processing && since.is_some_and(|t| t.elapsed().as_secs() > 90) {
-                self.panel().state.voice = VoiceState::Idle;
+            } else if self.panel().state.voice == VoiceState::Processing
+                && since.is_some_and(|t| t.elapsed().as_secs() > 90)
+            {
+                let kb = &mut self.panel().state;
+                kb.voice = VoiceState::Idle;
+                kb.voice_note = Some("Розпізнавання зависло — спробуй ще раз".into());
                 changed = true;
             }
             if changed {
@@ -455,6 +543,42 @@ impl OverlayBackend for KeyboardBackend {
             }
         }
 
+        // the system's layouts: a language added / removed, or the physical keyboard switched
+        if let Some((ver, sys)) = syslayouts::snapshot()
+            && ver != self.sys_seen
+        {
+            self.sys_seen = ver;
+            let st = &mut self.panel().state;
+            let list: Vec<Arc<str>> = sys.layouts.iter().map(|l| Arc::<str>::from(l.as_str())).collect();
+            if !list.is_empty() && list != st.keymap_switch_layouts {
+                log::info!("Keyboard languages from the system: {:?}", sys.layouts);
+                for l in &sys.layouts {
+                    suggest::engine().want(lang_of(l));
+                }
+                st.keymap_switch_layouts = list;
+                if st.keymap_switch_index >= st.keymap_switch_layouts.len() {
+                    st.keymap_switch_index = 0;
+                    st.keymap_switch_pending = true;
+                }
+            }
+            let waiting = self
+                .sys_expect
+                .is_some_and(|(i, t)| t.elapsed().as_millis() < 1500 && sys.current != Some(i));
+            if sys.current == self.sys_expect.map(|e| e.0) || !waiting {
+                self.sys_expect = None;
+            }
+            let st = &mut self.panel().state;
+            if !waiting
+                && let Some(c) = sys.current
+                && c < st.keymap_switch_layouts.len()
+                && c != st.keymap_switch_index
+            {
+                log::info!("The system switched the layout to #{c}");
+                st.keymap_switch_index = c;
+                st.keymap_switch_pending = true;
+            }
+        }
+
         if self.panel().state.keymap_switch_pending {
             self.panel().state.keymap_switch_pending = false;
             let layouts = self.panel().state.keymap_switch_layouts.clone();
@@ -469,6 +593,10 @@ impl OverlayBackend for KeyboardBackend {
                 if let Ok(true) = r {
                     switched = true;
                     let _ = std::fs::write(layout_file(), &*layouts[index]);
+                    if syslayouts::snapshot().is_some_and(|(_, s)| s.current != Some(index)) {
+                        self.sys_expect = Some((index, std::time::Instant::now()));
+                        syslayouts::set_current(index);
+                    }
                     break;
                 }
                 if !retry || r.is_err() || layouts.len() < 2 {
@@ -568,6 +696,14 @@ struct KeyboardState {
     seen_version: u64,
     voice: VoiceState,
     voice_since: Option<std::time::Instant>,
+    /// loudness of the microphone while recording (0..1)
+    voice_level: f32,
+    /// what went wrong / what was heard, shown instead of the hint
+    voice_note: Option<String>,
+    /// set while the voice key is held down (a long hold = push to talk, a tap = toggle)
+    voice_pressed: Option<std::time::Instant>,
+    voice_heard: bool,
+    voice_quiet_since: Option<std::time::Instant>,
     /// recognized speech waiting to be corrected and pasted (system mode)
     voice_text: Option<String>,
     clipboard_provider: Option<Box<dyn ClipboardProvider>>,
@@ -606,6 +742,11 @@ impl KeyboardState {
             seen_version: self.seen_version,
             voice: self.voice,
             voice_since: self.voice_since,
+            voice_level: self.voice_level,
+            voice_note: self.voice_note.take(),
+            voice_pressed: self.voice_pressed,
+            voice_heard: self.voice_heard,
+            voice_quiet_since: self.voice_quiet_since,
             voice_text: self.voice_text.take(),
             clipboard_provider: self.clipboard_provider.take(),
         }
@@ -852,6 +993,16 @@ fn compose_key(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, vk: V
 }
 
 /// Speech arrived from Whisper
+fn voice_stop(app: &mut AppState, kb: &mut KeyboardState) {
+    if let Some(w) = app.whisper_sst.as_mut() {
+        let _ = w.ptt_end();
+    }
+    log::info!("Voice: recording stopped, recognising (heard sound: {})", kb.voice_heard);
+    kb.voice = VoiceState::Processing;
+    kb.voice_since = Some(std::time::Instant::now());
+    kb.voice_pressed = None;
+}
+
 fn voice_result(kb: &mut KeyboardState, text: &str) {
     let t = text.trim();
     if t.is_empty() {
@@ -973,18 +1124,32 @@ fn handle_press(
             play_key_click(app);
         }
         KeyButtonData::Voice => {
-            if keyboard.voice == VoiceState::Idle && crate::overlays::whisper::ensure_whisper(app) {
-                let lang = keyboard.lang;
-                if let Some(w) = app.whisper_sst.as_mut() {
-                    w.set_language(lang);
-                    match w.ptt_start() {
-                        Ok(_progress) => {
-                            keyboard.voice = VoiceState::Recording;
-                            keyboard.voice_since = Some(std::time::Instant::now());
+            match keyboard.voice {
+                // a second tap stops the recording
+                VoiceState::Recording => voice_stop(app, keyboard),
+                VoiceState::Idle if crate::overlays::whisper::ensure_whisper(app) => {
+                    let lang = keyboard.lang;
+                    if let Some(w) = app.whisper_sst.as_mut() {
+                        w.set_language(lang);
+                        match w.ptt_start() {
+                            Ok(_progress) => {
+                                log::info!("Voice: recording started (language {lang})");
+                                keyboard.voice = VoiceState::Recording;
+                                keyboard.voice_since = Some(std::time::Instant::now());
+                                keyboard.voice_pressed = Some(std::time::Instant::now());
+                                keyboard.voice_heard = false;
+                                keyboard.voice_quiet_since = None;
+                                keyboard.voice_level = 0.0;
+                                keyboard.voice_note = None;
+                            }
+                            Err(e) => {
+                                log::error!("Could not start Whisper transcription: {e:?}");
+                                keyboard.voice_note = Some(format!("Не вдалося увімкнути мікрофон: {e}"));
+                            }
                         }
-                        Err(e) => log::error!("Could not start Whisper transcription: {e:?}"),
                     }
                 }
+                _ => {}
             }
             play_key_click(app);
         }
@@ -1124,7 +1289,8 @@ fn handle_press(
             }
             play_key_click(app);
         }
-        KeyButtonData::KeymapSwitch { layouts } => {
+        KeyButtonData::KeymapSwitch { .. } => {
+            let layouts = keyboard.keymap_switch_layouts.clone();
             if layouts.is_empty() {
                 Toast::new(
                     ToastTopic::System,
@@ -1147,13 +1313,14 @@ fn handle_press(
 fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardState) -> bool {
     match &key.button_state {
         KeyButtonData::Voice => {
-            if keyboard.voice == VoiceState::Recording {
-                if let Some(w) = app.whisper_sst.as_mut() {
-                    let _ = w.ptt_end();
-                }
-                keyboard.voice = VoiceState::Processing;
-                keyboard.voice_since = Some(std::time::Instant::now());
+            // held for a while = push to talk (let go to recognise); a short tap keeps recording,
+            // it stops by itself after the speech or with the next tap
+            if keyboard.voice == VoiceState::Recording
+                && keyboard.voice_pressed.is_some_and(|t| t.elapsed().as_millis() >= 600)
+            {
+                voice_stop(app, keyboard);
             }
+            keyboard.voice_pressed = None;
             true
         }
         KeyButtonData::Key { pressed, .. } if keyboard.chat_mode || keyboard.voice_text.is_some() => {
@@ -1235,6 +1402,11 @@ mod tests {
             seen_version: 0,
             voice: VoiceState::Idle,
             voice_since: None,
+            voice_level: 0.0,
+            voice_note: None,
+            voice_pressed: None,
+            voice_heard: false,
+            voice_quiet_since: None,
             voice_text: None,
             clipboard_provider: None,
             caps: false,

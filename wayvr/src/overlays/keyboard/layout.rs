@@ -119,12 +119,13 @@ impl Layout {
                 .as_ref()
                 .and_then(|m| m.get_name())
                 .unwrap_or("Layout");
-            let short = if keymap_name.to_lowercase().contains("ukrain") || keymap_name == "ua" {
-                "УКР".to_string()
-            } else if keymap_name.to_lowercase().starts_with("english") || keymap_name == "us" {
-                "EN".to_string()
-            } else {
-                keymap_name.to_string()
+            let short = match super::lang_of(keymap_name) {
+                "uk" => "УКР".to_string(),
+                "en" if keymap_name.to_lowercase().starts_with("english") || keymap_name == "us" => {
+                    "EN".to_string()
+                }
+                "en" => keymap_name.chars().take(3).collect::<String>().to_uppercase(),
+                other => other.to_uppercase(),
             };
             return Some(KeyData {
                 label: vec![short],
@@ -145,9 +146,17 @@ impl Layout {
                             // letters show lower case; the keycap follows Shift / Caps
                             label.push(label0.clone());
                             case_pair = Some((label0, label1));
-                            if has_altgr {
+                            // AltGr is shown on a letter only when it gives another letter (Polish ą, ę):
+                            // @ € µ on q, e, m of the German keyboard would only clutter the keycap
+                            // (and only on layouts that need it: the German xkb layout hides æ ð ŋ ħ on AltGr)
+                            let lname = keymap.get_name().unwrap_or("").to_lowercase();
+                            let letters_need_altgr = ["polish", "czech", "slovak", "lithuan", "latvian", "romanian", "altgr"]
+                                .iter()
+                                .any(|n| lname.contains(n));
+                            let altgr = if has_altgr && letters_need_altgr { keymap.label_for_key(vk, ALTGR) } else { String::new() };
+                            if altgr.chars().next().is_some_and(char::is_alphabetic) && altgr != label.first().cloned().unwrap_or_default() {
                                 cap_type = KeyCapType::LetterAltGr;
-                                label.push(keymap.label_for_key(vk, ALTGR));
+                                label.push(altgr);
                             } else {
                                 cap_type = KeyCapType::Letter;
                             }
@@ -340,6 +349,9 @@ mod tests {
             ("keyboard-en-shift", "us", true),
             ("keyboard-uk", "ua", false),
             ("keyboard-uk-shift", "ua", true),
+            ("keyboard-de", "de", false),
+            ("keyboard-de-shift", "de", true),
+            ("keyboard-pl", "pl", false),
         ] {
             let keymap = XkbKeymap::from_layout_variant(name, "").expect("keymap");
             let has_altgr = keymap.show_altgr();

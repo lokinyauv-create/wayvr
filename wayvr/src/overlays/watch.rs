@@ -74,13 +74,6 @@ fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'static str,
             "Редагувати",
             "Режим редагування вікон",
         ),
-        "whisper" => (
-            "btn_whisper",
-            "::OverlayToggle whisper",
-            "@/icons/mic.svg",
-            "Голос",
-            "Голосове введення: затисни мікрофон, говори, відпусти — текст з'явиться (Whisper)",
-        ),
         _ => return None,
     })
 }

@@ -391,13 +391,21 @@ pub(super) fn create_keyboard_panel(
                             let k = key_state.clone();
                             move |common, _data, _app, state| {
                                 let shown = if state.voice == VoiceState::Recording {
-                                    "● ЗАПИС… говори, відпусти кнопку «Голос», щоб розпізнати".to_string()
+                                    let n = (state.voice_level.clamp(0.0, 1.0).sqrt() * 12.0).round() as usize;
+                                    format!(
+                                        "● ЗАПИС {}{}  говори; торкнись «Голос» ще раз — зупинити{}",
+                                        "▮".repeat(n),
+                                        "▯".repeat(12 - n.min(12)),
+                                        if state.voice_heard { "" } else { "   (звуку ще немає)" }
+                                    )
                                 } else if state.voice == VoiceState::Processing {
                                     "Розпізнаю мову…".to_string()
                                 } else if let Some(t) = state.voice_text.as_ref().filter(|_| !state.chat_mode) {
                                     let n = t.chars().count();
                                     let tail: String = t.chars().skip(n.saturating_sub(60)).collect();
                                     format!("Голос: {}{tail}▏  · тап сюди або Enter — вставити, «Стерти» — скасувати", if n > 60 { "…" } else { "" })
+                                } else if let Some(note) = state.voice_note.as_ref().filter(|_| !state.chat_mode) {
+                                    format!("🎤 {note}")
                                 } else if !state.chat_mode {
                                     "Пишу в: СИСТЕМУ (у вікно з фокусом)   ·   «Чат VRChat» — писати в гру".to_string()
                                 } else if state.chat_text.is_empty() {
