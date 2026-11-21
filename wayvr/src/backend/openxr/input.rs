@@ -100,6 +100,11 @@ pub(super) struct OpenXrPointer {
     /// skeleton of the controller (XR_EXT_hand_tracking), made on first use
     hand_tracker: Option<xr::HandTracker>,
     hand_tracker_failed: bool,
+    /// frames in a row with a firm squeeze but an "open" skeleton
+    curl_mismatch: u32,
+    /// the skeleton does not follow the squeeze: the fist is ignored, grab uses the squeeze alone
+    curl_unreliable: bool,
+    curl_logged: bool,
 }
 
 /// How curled the fist is, 0 (open) .. 1 (closed): the middle, ring and little fingers together.
@@ -599,6 +604,9 @@ impl OpenXrPointer {
         Ok(Self {
             hand_tracker: None,
             hand_tracker_failed: false,
+            curl_mismatch: 0,
+            curl_unreliable: false,
+            curl_logged: false,
             source,
             space,
             grip_space,
@@ -752,7 +760,37 @@ impl OpenXrPointer {
         // squeeze value (the slider's threshold) AND a closed fist: free finger movements near an
         // object do not grab, only the whole hand closing does (like in VRChat)
         let squeezed = self.source.grab.state(pointer.before.grab, xr)?;
-        let curl = self.fist_curl(pointer.idx, xr);
+        let raw_value = self.source.grab.value(&xr.session);
+        let mut curl = self.fist_curl(pointer.idx, xr);
+        // safety net: when the skeleton stays "open" although the grip is clearly squeezed, it is not
+        // trustworthy (no joints from the runtime, stuck values): the fist is then ignored for good
+        // measure and grab works from the squeeze alone, as before
+        match curl {
+            Some(c) if raw_value >= 0.6 && c < 0.2 => self.curl_mismatch += 1,
+            Some(c) if c >= 0.4 => {
+                self.curl_mismatch = 0;
+                if self.curl_unreliable {
+                    log::info!("Grab (hand {}): skeleton follows the squeeze again, fist is used", pointer.idx);
+                    self.curl_unreliable = false;
+                }
+            }
+            _ => {}
+        }
+        if self.curl_mismatch >= 20 && !self.curl_unreliable {
+            self.curl_unreliable = true;
+            log::warn!("Grab (hand {}): skeleton does not follow the squeeze, grab uses the squeeze alone", pointer.idx);
+        }
+        if !self.curl_logged {
+            self.curl_logged = true;
+            log::info!(
+                "Grab (hand {}): {}",
+                pointer.idx,
+                if curl.is_some() { "finger skeleton available, a closed fist is required" } else { "no finger skeleton, grab uses the squeeze alone" }
+            );
+        }
+        if self.curl_unreliable {
+            curl = None;
+        }
         let curl_on = (xr_grab_curl_on()).clamp(0.3, 0.9);
         let fist_ok = curl.is_none_or(|c| c >= if pointer.before.grab { curl_on - 0.2 } else { curl_on });
         pointer.now.grab = squeezed && fist_ok;
