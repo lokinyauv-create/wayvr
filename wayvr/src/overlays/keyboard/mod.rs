@@ -162,6 +162,8 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         keymap_switch_index: saved_idx.unwrap_or(kb_layouts.len() - 1),
         keymap_switch_pending: saved_idx.is_some(),
         caps: false,
+        ctrl_lock: false,
+        last_ctrl_tap: None,
         last_shift_tap: None,
         chat_mode: false,
         chat_text: String::new(),
@@ -632,6 +634,7 @@ impl OverlayBackend for KeyboardBackend {
     fn pause(&mut self, app: &mut AppState) -> anyhow::Result<()> {
         self.panel().state.modifiers = 0;
         self.panel().state.caps = false;
+        self.panel().state.ctrl_lock = false;
         app.hid_provider
             .set_modifiers_routed(app.wvr_server.as_mut(), 0);
         self.panel().pause(app)
@@ -710,6 +713,9 @@ struct KeyboardState {
     /// Caps Lock (double tap on Shift): Shift stays held until tapped again
     caps: bool,
     last_shift_tap: Option<std::time::Instant>,
+    /// Ctrl locked by a double tap: stays held over several keys until tapped again
+    ctrl_lock: bool,
+    last_ctrl_tap: Option<std::time::Instant>,
 }
 
 macro_rules! take_and_leave_default {
@@ -734,6 +740,8 @@ impl KeyboardState {
             keymap_switch_pending: false,
             caps: self.caps,
             last_shift_tap: self.last_shift_tap,
+            ctrl_lock: self.ctrl_lock,
+            last_ctrl_tap: self.last_ctrl_tap,
             chat_mode: self.chat_mode,
             chat_text: std::mem::take(&mut self.chat_text),
             word: std::mem::take(&mut self.word),
@@ -1272,6 +1280,30 @@ fn handle_press(
             sync_mods(app, keyboard);
             play_key_click(app);
         }
+        KeyButtonData::Modifier { modifier, sticky } if *modifier == CTRL => {
+            // Ctrl: tap = for one key, double tap = locked over several keys (Ctrl+C, Ctrl+V, ...),
+            // tap again = off
+            let now = std::time::Instant::now();
+            let double = keyboard
+                .last_ctrl_tap
+                .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(500));
+            if keyboard.ctrl_lock {
+                keyboard.ctrl_lock = false;
+                keyboard.last_ctrl_tap = None;
+                keyboard.modifiers &= !CTRL;
+                sticky.set(false);
+            } else if keyboard.modifiers & CTRL != 0 && double {
+                keyboard.ctrl_lock = true;
+                keyboard.last_ctrl_tap = None;
+                sticky.set(true);
+            } else {
+                sticky.set(keyboard.modifiers & CTRL == 0);
+                keyboard.last_ctrl_tap = Some(now);
+                keyboard.modifiers |= CTRL;
+            }
+            sync_mods(app, keyboard);
+            play_key_click(app);
+        }
         KeyButtonData::Modifier { modifier, sticky } => {
             // every modifier latches (stays down and lit) until the next key; tapping Super a second
             // time lets go of it without another key, which is the single Super tap: KDE opens its menu
@@ -1335,7 +1367,7 @@ fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardSta
         KeyButtonData::Key { pressed, .. } if keyboard.chat_mode || keyboard.voice_text.is_some() => {
             pressed.set(false);
             for m in &AUTO_RELEASE_MODS {
-                if *m == SHIFT && keyboard.caps {
+                if (*m == SHIFT && keyboard.caps) || (*m == CTRL && keyboard.ctrl_lock) {
                     continue;
                 }
                 keyboard.modifiers &= !*m;
@@ -1346,7 +1378,7 @@ fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardSta
             pressed.set(false);
 
             for m in &AUTO_RELEASE_MODS {
-                if *m == SHIFT && keyboard.caps {
+                if (*m == SHIFT && keyboard.caps) || (*m == CTRL && keyboard.ctrl_lock) {
                     continue;
                 }
                 if keyboard.modifiers & *m != 0 {
@@ -1419,6 +1451,8 @@ mod tests {
             voice_text: None,
             clipboard_provider: None,
             caps: false,
+            ctrl_lock: false,
+            last_ctrl_tap: None,
             last_shift_tap: None,
         }
     }
