@@ -83,7 +83,7 @@ pub(super) fn create_keyboard_panel(
         .get_widget_id("keyboard_root")
         .context("Element with id 'keyboard_root' not found; keyboard.xml may be out of date.")?;
 
-    let has_altgr = keymap.as_ref().is_some_and(|m| XkbKeymap::has_altgr(m));
+    let has_altgr = keymap.as_ref().is_some_and(|m| XkbKeymap::show_altgr(m));
 
     for row in 0..layout.key_sizes.len() {
         let (div, _) = panel.layout.add_child(

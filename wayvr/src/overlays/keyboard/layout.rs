@@ -293,3 +293,68 @@ pub enum KeyCapType {
     /// Label has text in the center, e.g. Home
     Other,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn xml_escape(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+
+    /// Writes a static XML of the keyboard for `uidev` (previews without a headset).
+    /// Only runs when KBD_PREVIEW_DIR is set: KBD_PREVIEW_DIR=/some/dir cargo test ... kbd_preview
+    #[test]
+    fn kbd_preview() {
+        let Ok(dir) = std::env::var("KBD_PREVIEW_DIR") else {
+            return;
+        };
+        let tpl = include_str!("../../assets/gui/keyboard.xml");
+        let head = &tpl[..tpl.find("<elements>").unwrap()];
+        let layout = Layout::load_from_disk();
+        for (file, name, upper) in [
+            ("keyboard-en", "us", false),
+            ("keyboard-en-shift", "us", true),
+            ("keyboard-uk", "ua", false),
+            ("keyboard-uk-shift", "ua", true),
+        ] {
+            let keymap = XkbKeymap::from_layout_variant(name, "").expect("keymap");
+            let has_altgr = keymap.show_altgr();
+            let mut xml = String::from(head);
+            xml.push_str("<elements><rectangle macro=\"bg_rect\" flex_direction=\"column\" padding=\"10\" width=\"1420\">");
+            for row in 0..layout.key_sizes.len() {
+                xml.push_str("<div flex_direction=\"row\">");
+                for col in 0..layout.key_sizes[row].len() {
+                    let w = 60.0 * layout.key_sizes[row][col];
+                    let Some(key) = layout.get_key_data(Some(&keymap), has_altgr, col, row, &["us".into(), "ua".into()]) else {
+                        xml.push_str(&format!("<div width=\"{w}\" height=\"60\" />"));
+                        continue;
+                    };
+                    let mut labels = key.label.clone();
+                    if upper && let Some((_, up)) = &key.case_pair {
+                        labels[0] = up.clone();
+                    }
+                    let mut tpl_name = format!("Key{:?}", key.cap_type);
+                    if tpl_name == "KeySpecial" {
+                        tpl_name = "KeyOther".into();
+                    }
+                    let l = |i: usize| xml_escape(labels.get(i).map_or("", String::as_str));
+                    let attrs = match key.cap_type {
+                        KeyCapType::LetterAltGr => format!("text=\"{}\" text_altgr=\"{}\"", l(0), l(1)),
+                        KeyCapType::Symbol => format!("text=\"{}\" text_shift=\"{}\"", l(0), l(1)),
+                        KeyCapType::SymbolAltGr => {
+                            format!("text=\"{}\" text_shift=\"{}\" text_altgr=\"{}\"", l(0), l(1), l(2))
+                        }
+                        _ => format!("text=\"{}\"", l(0)),
+                    };
+                    xml.push_str(&format!(
+                        "<{tpl_name} id=\"k-{row}-{col}\" width=\"{w}\" height=\"60\" {attrs} />"
+                    ));
+                }
+                xml.push_str("</div>");
+            }
+            xml.push_str("</rectangle></elements></layout>");
+            std::fs::write(format!("{dir}/{file}.xml"), xml).unwrap();
+        }
+    }
+}

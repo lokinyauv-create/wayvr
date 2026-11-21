@@ -104,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 	let mut recreate = false;
 
-	let mut scale = window.scale_factor() as f32;
+	let mut scale = std::env::var("SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(window.scale_factor() as f32);
 
 	let mut audio_system = audio::AudioSystem::new();
 	let mut audio_sample_player = audio::SamplePlayer::new();

@@ -468,7 +468,7 @@ impl KeyboardState {
             overlay_list: OverlayList::default(),
             set_list: SetList::default(),
             clock_12h: self.clock_12h,
-            keymap_switch_layouts: std::mem::take(&mut self.keymap_switch_layouts),
+            keymap_switch_layouts: self.keymap_switch_layouts.clone(),
             keymap_switch_index: self.keymap_switch_index,
             keymap_switch_pending: false,
             caps: self.caps,
@@ -801,5 +801,50 @@ fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardSta
             true
         }
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> KeyboardState {
+        KeyboardState {
+            modifiers: 0,
+            alt_modifier: 0,
+            processes: vec![],
+            overlay_list: OverlayList::default(),
+            set_list: SetList::default(),
+            clock_12h: false,
+            keymap_switch_layouts: vec!["us".into(), "ua".into()],
+            keymap_switch_index: 1,
+            keymap_switch_pending: false,
+            chat_mode: false,
+            chat_text: String::new(),
+            caps: false,
+            last_shift_tap: None,
+        }
+    }
+
+    /// The panel that takes over after a layout switch must still know both layouts,
+    /// otherwise the EN/UK key says "no layouts configured".
+    #[test]
+    fn layouts_survive_state_take() {
+        let mut s = state();
+        let t = s.take();
+        assert_eq!(t.keymap_switch_layouts.len(), 2);
+        assert_eq!(s.keymap_switch_layouts.len(), 2);
+        let t2 = { let mut t = t; t.take() };
+        assert_eq!(t2.keymap_switch_layouts.len(), 2);
+    }
+
+    #[test]
+    fn en_and_uk_keymaps_differ_and_ua_has_no_altgr_captions() {
+        let us = XkbKeymap::from_layout_variant("us", "").unwrap();
+        let ua = XkbKeymap::from_layout_variant("ua", "").unwrap();
+        assert_ne!(us.get_name(), ua.get_name());
+        assert_eq!(us.label_for_key(VirtualKey::Q, 0), "q");
+        assert_eq!(ua.label_for_key(VirtualKey::Q, 0), "й");
+        assert!(!ua.show_altgr());
     }
 }

@@ -352,6 +352,17 @@ impl XkbKeymap {
         state.key_get_utf8(xkb::Keycode::from(key as u32))
     }
 
+    /// Show AltGr captions on the keycaps. Not for Cyrillic layouts: the xkb `ua` layout hides
+    /// Serbian / Russian / Macedonian letters on AltGr, and they only clutter the keys.
+    pub fn show_altgr(&self) -> bool {
+        let cyrillic = self
+            .label_for_key(VirtualKey::Q, 0)
+            .chars()
+            .next()
+            .is_some_and(|c| ('\u{0400}'..='\u{052F}').contains(&c));
+        !cyrillic && self.has_altgr()
+    }
+
     pub fn has_altgr(&self) -> bool {
         let state0 = xkb::State::new(&self.inner);
         let mut state1 = xkb::State::new(&self.inner);
