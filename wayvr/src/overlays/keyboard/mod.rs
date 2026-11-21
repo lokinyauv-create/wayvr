@@ -1099,9 +1099,9 @@ fn handle_press(
             play_key_click(app);
         }
         KeyButtonData::Modifier { modifier, sticky } => {
-            // Super is a tap (down on press, up on release) so that KDE opens its menu;
-            // the other modifiers latch until the next key
-            sticky.set(keyboard.modifiers & *modifier == 0 && *modifier != SUPER);
+            // every modifier latches (stays down and lit) until the next key; tapping Super a second
+            // time lets go of it without another key, which is the single Super tap: KDE opens its menu
+            sticky.set(keyboard.modifiers & *modifier == 0);
             keyboard.modifiers |= *modifier;
             sync_mods(app, keyboard);
             play_key_click(app);
