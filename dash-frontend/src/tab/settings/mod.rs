@@ -335,7 +335,7 @@ impl SettingType {
 			Self::DefaultCurvature => Ok("APP_SETTINGS.DEFAULT_CURVATURE"),
 			Self::DefaultOpacity => Ok("APP_SETTINGS.DEFAULT_OPACITY"),
 			Self::DefaultOverlayScale => Ok("APP_SETTINGS.DEFAULT_OVERLAY_SCALE"),
-			Self::GrabSensitivity => Err("Чутливість захоплення: легко 0.15 … міцно 0.8"),
+			Self::GrabSensitivity => Err("Чутливість захоплення: легко 0.15 … міцно 0.95 (як у VRChat 0.70)"),
 			Self::HideGrabHelp => Ok("APP_SETTINGS.HIDE_GRAB_HELP"),
 			Self::Language => Ok("APP_SETTINGS.LANGUAGE"),
 			Self::OpaqueBackground => Ok("APP_SETTINGS.OPAQUE_BACKGROUND"),

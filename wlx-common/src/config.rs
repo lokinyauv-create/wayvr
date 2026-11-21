@@ -260,7 +260,7 @@ const fn def_true() -> bool {
 }
 
 const fn def_grab_sensitivity() -> f32 {
-	0.5
+	0.7 // SteamVR's default grab value
 }
 
 const fn def_one() -> f32 {

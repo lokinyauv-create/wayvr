@@ -85,14 +85,6 @@ pub(super) struct OpenXrInputSource {
     pub hand_inputs: [HandInputs; 2],
 }
 
-static GRAB_CURL_ON: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// the fist curl at which a grab starts: follows the slider (a firmer setting wants a tighter fist)
-fn xr_grab_curl_on() -> f32 {
-    let v = f32::from_bits(GRAB_CURL_ON.load(std::sync::atomic::Ordering::Relaxed));
-    if v == 0.0 { 0.6 } else { v }
-}
-
 pub(super) struct OpenXrPointer {
     source: OpenXrHandSource,
     space: xr::Space,
@@ -101,10 +93,7 @@ pub(super) struct OpenXrPointer {
     hand_tracker: Option<xr::HandTracker>,
     hand_tracker_failed: bool,
     /// frames in a row with a firm squeeze but an "open" skeleton
-    curl_mismatch: u32,
-    /// the skeleton does not follow the squeeze: the fist is ignored, grab uses the squeeze alone
-    curl_unreliable: bool,
-    curl_logged: bool,
+    grab_since: Option<std::time::Instant>,
 }
 
 /// How curled the fist is, 0 (open) .. 1 (closed): the middle, ring and little fingers together.
@@ -367,13 +356,12 @@ impl OpenXrInputSource {
     pub fn update(&mut self, xr: &XrState, app: &mut AppState) -> anyhow::Result<()> {
         xr.session.sync_actions(&[(&self.action_set).into()])?;
 
-        // grab sensitivity from the settings: starts at the chosen squeeze, lets go 0.15 below it
-        let grab_on = app.session.config.grab_sensitivity.clamp(0.15, 0.9);
+        // grab sensitivity from the settings: starts at the chosen squeeze, lets go 0.05 below it (as in SteamVR)
+        let grab_on = app.session.config.grab_sensitivity.clamp(0.15, 0.95);
         for p in &mut self.pointers {
-            p.source.grab.set_threshold([(grab_on - 0.15).max(0.05), grab_on]);
+            p.source.grab.set_threshold([(grab_on - 0.05).max(0.05), grab_on]);
         }
         wlx_common::grab_live::publish_start(grab_on);
-        GRAB_CURL_ON.store((grab_on + 0.1).to_bits(), std::sync::atomic::Ordering::Relaxed);
 
         if app.input_state.learn_mode {
             let mut pressed = None;
@@ -604,9 +592,7 @@ impl OpenXrPointer {
         Ok(Self {
             hand_tracker: None,
             hand_tracker_failed: false,
-            curl_mismatch: 0,
-            curl_unreliable: false,
-            curl_logged: false,
+            grab_since: None,
             source,
             space,
             grip_space,
@@ -757,43 +743,24 @@ impl OpenXrPointer {
     fn pointer_load_actions(&mut self, pointer: &mut Pointer, xr: &XrState) -> anyhow::Result<()> {
         pointer.now.click = self.source.click.state(pointer.before.click, xr)?;
 
-        // squeeze value (the slider's threshold) AND a closed fist: free finger movements near an
-        // object do not grab, only the whole hand closing does (like in VRChat)
+        // Like VRChat sees it (xrizer, SteamVR's default grab binding): the grip value alone decides.
+        // The middle, ring and little fingers all follow `squeeze/value`, so "the whole fist closed"
+        // IS a high squeeze: it starts at the slider value (0.70 = SteamVR's default) and lets go
+        // 0.05 below it. Free movement of single fingers never reaches it. A short confirmation
+        // (100 ms) keeps one-frame spikes from grabbing.
         let squeezed = self.source.grab.state(pointer.before.grab, xr)?;
-        let raw_value = self.source.grab.value(&xr.session);
-        let mut curl = self.fist_curl(pointer.idx, xr);
-        // safety net: when the skeleton stays "open" although the grip is clearly squeezed, it is not
-        // trustworthy (no joints from the runtime, stuck values): the fist is then ignored for good
-        // measure and grab works from the squeeze alone, as before
-        match curl {
-            Some(c) if raw_value >= 0.6 && c < 0.2 => self.curl_mismatch += 1,
-            Some(c) if c >= 0.4 => {
-                self.curl_mismatch = 0;
-                if self.curl_unreliable {
-                    log::info!("Grab (hand {}): skeleton follows the squeeze again, fist is used", pointer.idx);
-                    self.curl_unreliable = false;
-                }
-            }
-            _ => {}
-        }
-        if self.curl_mismatch >= 20 && !self.curl_unreliable {
-            self.curl_unreliable = true;
-            log::warn!("Grab (hand {}): skeleton does not follow the squeeze, grab uses the squeeze alone", pointer.idx);
-        }
-        if !self.curl_logged {
-            self.curl_logged = true;
-            log::info!(
-                "Grab (hand {}): {}",
-                pointer.idx,
-                if curl.is_some() { "finger skeleton available, a closed fist is required" } else { "no finger skeleton, grab uses the squeeze alone" }
-            );
-        }
-        if self.curl_unreliable {
-            curl = None;
-        }
-        let curl_on = (xr_grab_curl_on()).clamp(0.3, 0.9);
-        let fist_ok = curl.is_none_or(|c| c >= if pointer.before.grab { curl_on - 0.2 } else { curl_on });
-        pointer.now.grab = squeezed && fist_ok;
+        let confirmed = if !squeezed {
+            self.grab_since = None;
+            false
+        } else if pointer.before.grab {
+            true
+        } else {
+            let since = *self.grab_since.get_or_insert_with(std::time::Instant::now);
+            since.elapsed() >= std::time::Duration::from_millis(100)
+        };
+        pointer.now.grab = confirmed;
+        let curl = self.fist_curl(pointer.idx, xr); // only shown beside the slider
+        wlx_common::grab_live::publish_trigger(pointer.idx, self.source.click.value(&xr.session));
         wlx_common::grab_live::publish(pointer.idx, self.source.grab.value(&xr.session), pointer.now.grab);
         wlx_common::grab_live::publish_curl(pointer.idx, curl);
 

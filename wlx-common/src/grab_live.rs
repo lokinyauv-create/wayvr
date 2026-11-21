@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static VALUE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static HELD: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static TRIGGER: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static CURL: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 /// the squeeze at which a grab starts (what is really applied)
 static START: AtomicU32 = AtomicU32::new(0);
@@ -42,4 +43,14 @@ pub fn publish_curl(hand: usize, curl: Option<f32>) {
 pub fn curl(hand: usize) -> Option<f32> {
 	let c = f32::from_bits(CURL[hand.min(1)].load(Ordering::Relaxed));
 	(c >= 0.0).then_some(c)
+}
+
+pub fn publish_trigger(hand: usize, v: f32) {
+	if hand < 2 {
+		TRIGGER[hand].store(v.to_bits(), Ordering::Relaxed);
+	}
+}
+
+pub fn trigger(hand: usize) -> f32 {
+	f32::from_bits(TRIGGER[hand.min(1)].load(Ordering::Relaxed))
 }
