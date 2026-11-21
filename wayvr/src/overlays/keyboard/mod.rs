@@ -649,10 +649,16 @@ fn handle_press(
                     }
                 }
                 ChatKind::Clear => {
-                    if !keyboard.chat_text.is_empty() {
-                        keyboard.chat_text.clear();
-                        chat_typing(app, false);
+                    // clears the typed text and also the bubble of an already sent message
+                    keyboard.chat_text.clear();
+                    #[cfg(feature = "osc")]
+                    if let Some(s) = app.osc_sender.as_ref() {
+                        let _ = s.send_message(
+                            "/chatbox/input".into(),
+                            vec![rosc::OscType::String(String::new()), rosc::OscType::Bool(true)],
+                        );
                     }
+                    chat_typing(app, false);
                 }
                 ChatKind::Text => {}
             }

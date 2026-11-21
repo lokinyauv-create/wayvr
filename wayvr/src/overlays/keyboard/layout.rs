@@ -77,7 +77,7 @@ impl Layout {
         if let Some(kind) = match key.as_str() {
             "VRCHAT_TOGGLE" => Some((ChatKind::Toggle, "Чат VRChat")),
             "VRCHAT_TEXT" => Some((ChatKind::Text, "Натисни «Чат VRChat», щоб писати в чат гри")),
-            "VRCHAT_CLEAR" => Some((ChatKind::Clear, "Стерти")),
+            "VRCHAT_CLEAR" => Some((ChatKind::Clear, "Стерти з чату")),
             _ => None,
         } {
             return Some(KeyData {
