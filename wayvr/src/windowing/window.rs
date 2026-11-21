@@ -165,6 +165,14 @@ impl OverlayWindowConfig {
             Positioning::Static | Positioning::Floating => (state.transform, 1.0), // STAGE space
         };
 
+        // smoothing (setting): a rigid follow gets a soft one, a soft one gets softer
+        let smoothing = app.session.config.overlay_smoothing.clamp(0.0, 0.9);
+        let lerp = if smoothing > 0.0 && !matches!(state.positioning, Positioning::Static | Positioning::Floating | Positioning::Anchored) {
+            (lerp * (1.0 - smoothing)).max(0.05)
+        } else {
+            lerp
+        };
+
         state.transform = match lerp {
             1.0 => target_transform,
             lerp => {

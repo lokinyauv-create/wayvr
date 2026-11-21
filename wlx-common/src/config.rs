@@ -576,6 +576,14 @@ pub struct GeneralConfig {
 	#[serde(default = "def_true")]
 	pub haptics_enabled: bool,
 
+	/// keep a grabbed overlay in the hand for a moment when the grip flickers during a fast swing
+	#[serde(default = "def_true")]
+	pub grab_anti_slip: bool,
+
+	/// smoothing of overlays that follow a hand or the head: 0 none ... 0.9 very soft
+	#[serde(default)]
+	pub overlay_smoothing: f32,
+
 	/// strength of that vibration, 0.1 ... 1.0
 	#[serde(default = "def_one")]
 	pub haptics_strength: f32,

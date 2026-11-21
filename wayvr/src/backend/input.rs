@@ -489,6 +489,11 @@ pub struct GrabData {
     pub offset: Affine3A,
     pub grabbed_id: OverlayID,
     pub grab_anchor: bool,
+    /// anti-slip: when the grip signal dropped (None while it is held)
+    pub lost_since: Option<Instant>,
+    /// hand position last frame and its smoothed speed, m/s
+    pub prev_pos: Vec3A,
+    pub speed: f32,
 }
 
 #[repr(u8)]
@@ -947,6 +952,9 @@ fn start_grab(par: StartGrabParams) {
         offset,
         grabbed_id: id,
         grab_anchor,
+        lost_since: None,
+        prev_pos: pointer.pose.translation,
+        speed: 0.0,
     });
 
     app.tasks.enqueue(TaskType::Overlay(OverlayTask::Modify(
@@ -1026,7 +1034,24 @@ where
     };
     let grab_anchor = grab_data.grab_anchor;
 
+    // Anti-slip (idea from XSOverlay Tweak, own code): a quick swing of the hand can make the grip
+    // signal flicker for a moment; while the hand is fast the overlay is held a little longer
+    // instead of slipping out of the hand.
+    let dt = app.delta_time.max(1e-4);
+    let inst = (pointer.pose.translation - grab_data.prev_pos).length() / dt;
+    grab_data.prev_pos = pointer.pose.translation;
+    grab_data.speed += (inst - grab_data.speed) * 0.25;
     if pointer.now.grab {
+        grab_data.lost_since = None;
+    } else if grab_data.lost_since.is_none() {
+        grab_data.lost_since = Some(Instant::now());
+    }
+    let slipping = app.session.config.grab_anti_slip
+        && !pointer.now.grab
+        && grab_data.speed > 0.7
+        && grab_data.lost_since.is_some_and(|t| t.elapsed() < Duration::from_millis(160));
+
+    if pointer.now.grab || slipping {
         let Some(overlay_state) = overlay.config.active_state.as_mut() else {
             // overlay got toggled off while being grabbed. those dastardly users!
             // just wait for them to release the grab
