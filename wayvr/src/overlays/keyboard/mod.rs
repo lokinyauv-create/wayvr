@@ -2,6 +2,7 @@ use std::{
     cell::Cell,
     collections::HashMap,
     process::{Child, Command},
+    rc::Rc,
     sync::{Arc, atomic::Ordering},
 };
 
@@ -47,6 +48,7 @@ use wlx_common::{
 
 pub mod builder;
 mod layout;
+pub mod suggest;
 
 /// Set when the user works with a monitor / mirror: VRChat chat mode then switches off
 /// and the typing goes to the system again
@@ -106,6 +108,10 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         last_shift_tap: None,
         chat_mode: false,
         chat_text: String::new(),
+        word: String::new(),
+        suggestions: Vec::new(),
+        lang: "en",
+        seen_version: 0,
     };
 
     let mut backend = KeyboardBackend {
@@ -117,6 +123,7 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         wayland: app.feats.desktop_backend.is_wayland(),
         re_fcitx: Regex::new(r"^keyboard-([^-]+)(?:-([^-]+))?$").unwrap(),
         startup_switch: saved_idx.is_some(),
+        panel_lang: HashMap::new(),
         re_keymap: Regex::new(r"^([a-zA-Z][a-zA-Z0-9]*)(?:\(([^)]+)\))?$").unwrap(),
     };
 
@@ -168,6 +175,7 @@ struct KeyboardBackend {
     re_keymap: Regex,
     /// the first (restored) layout switch must not skip to the next layout when it is the one in use
     startup_switch: bool,
+    panel_lang: HashMap<KeyboardPanelKey, &'static str>,
 }
 
 impl KeyboardBackend {
@@ -180,6 +188,18 @@ impl KeyboardBackend {
             create_keyboard_panel(app, keymap, self.default_state.take(), &self.wlx_layout)?;
 
         let id = self.layout_panels.insert(panel);
+        let lang = if keymap
+            .and_then(|k| k.get_name())
+            .is_some_and(|n| n.to_lowercase().contains("ukrain") || n == "ua")
+        {
+            "uk"
+        } else {
+            "en"
+        };
+        self.panel_lang.insert(id, lang);
+        if let Some(p) = self.layout_panels.get_mut(id) {
+            p.state.lang = lang;
+        }
         if let Some(layout_name) = keymap.and_then(|k| k.get_name()) {
             self.layout_ids.insert(layout_name.into(), id);
         } else {
@@ -224,10 +244,12 @@ impl KeyboardBackend {
 
         self.active_layout = new_key;
 
-        self.layout_panels
-            .get_mut(self.active_layout)
-            .unwrap()
-            .state = state_from;
+        let lang = self.panel_lang.get(&new_key).copied().unwrap_or("en");
+        let st = &mut self.layout_panels.get_mut(self.active_layout).unwrap().state;
+        *st = state_from;
+        st.lang = lang;
+        st.word.clear();
+        word_changed(st);
     }
 
     fn get_effective_keymap(&mut self) -> anyhow::Result<XkbKeymap> {
@@ -332,6 +354,17 @@ impl OverlayBackend for KeyboardBackend {
             if !self.panel().state.chat_text.is_empty() {
                 chat_typing(app, false);
             }
+            self.panel().push_event(
+                app,
+                &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+            );
+        }
+        // fresh suggestions from the background thread
+        let ver = suggest::engine().version();
+        if ver != self.panel().state.seen_version {
+            self.panel().state.seen_version = ver;
+            let w = self.panel().state.word.clone();
+            self.panel().state.suggestions = suggest::engine().result_for(&w);
             self.panel().push_event(
                 app,
                 &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
@@ -464,6 +497,11 @@ struct KeyboardState {
     /// VRChat chat mode: keys build `chat_text` instead of going to the system
     chat_mode: bool,
     chat_text: String,
+    /// the word being typed and what is suggested for it
+    word: String,
+    suggestions: Vec<String>,
+    lang: &'static str,
+    seen_version: u64,
     /// Caps Lock (double tap on Shift): Shift stays held until tapped again
     caps: bool,
     last_shift_tap: Option<std::time::Instant>,
@@ -493,6 +531,10 @@ impl KeyboardState {
             last_shift_tap: self.last_shift_tap,
             chat_mode: self.chat_mode,
             chat_text: std::mem::take(&mut self.chat_text),
+            word: std::mem::take(&mut self.word),
+            suggestions: std::mem::take(&mut self.suggestions),
+            lang: self.lang,
+            seen_version: self.seen_version,
         }
     }
 }
@@ -522,6 +564,8 @@ struct KeyState {
     /// characters for the VRChat chat (normal, shifted)
     chat_chars: Option<(String, String)>,
     shown_text: std::cell::RefCell<String>,
+    /// every character the keyboard can type: (key, needs Shift) - for applying a suggestion
+    char_map: Rc<std::cell::RefCell<HashMap<char, (VirtualKey, bool)>>>,
     shown_upper: Cell<bool>,
     /// 0 off, 1 one-shot, 2 caps (what the Shift icon shows)
     shown_shift: Cell<u8>,
@@ -550,6 +594,8 @@ enum KeyButtonData {
         layouts: Vec<Arc<str>>,
     },
     Chat(ChatKind),
+    /// 0..2 = a suggestion, 3 = "add the word to my dictionary"
+    Suggest(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -557,6 +603,97 @@ pub enum ChatKind {
     Toggle,
     Text,
     Clear,
+}
+
+
+fn is_word_char(c: &str) -> bool {
+    let mut it = c.chars();
+    match (it.next(), it.next()) {
+        (Some(ch), None) => ch.is_alphabetic() || matches!(ch, '\'' | '\u{2BC}' | '\u{2019}'),
+        _ => false,
+    }
+}
+
+/// The word at the end of the typed text
+fn trailing_word(text: &str) -> String {
+    let rev: String = text
+        .chars()
+        .rev()
+        .take_while(|c| is_word_char(&c.to_string()))
+        .collect();
+    rev.chars().rev().collect()
+}
+
+/// The word buffer changed: ask the suggestion thread (not on the render thread)
+fn word_changed(kb: &mut KeyboardState) {
+    kb.suggestions.clear();
+    suggest::engine().query(kb.lang, &kb.word);
+}
+
+/// What a key types now (letters follow Shift / Caps, symbols follow Shift)
+fn typed_char(key: &KeyState, kb: &KeyboardState, button: MouseButtonEvent) -> Option<String> {
+    let is_letter = key.case_pair.is_some();
+    let shift = (kb.modifiers & SHIFT != 0 && (!kb.caps || is_letter))
+        || matches!(button.index, MouseButtonIndex::Right);
+    key.chat_chars
+        .as_ref()
+        .map(|(a, b)| if shift { b.clone() } else { a.clone() })
+}
+
+/// Keeps the word buffer in step with a key that goes to the system
+fn track_system_key(kb: &mut KeyboardState, key: &KeyState, vk: VirtualKey, button: MouseButtonEvent) {
+    let before = kb.word.clone();
+    if kb.modifiers & (CTRL | ALT | SUPER) != 0 {
+        kb.word.clear();
+    } else {
+        match vk {
+            VirtualKey::BackSpace => {
+                kb.word.pop();
+            }
+            VirtualKey::Space | VirtualKey::Return | VirtualKey::KP_Enter | VirtualKey::Tab | VirtualKey::Escape => {
+                kb.word.clear();
+            }
+            _ => match typed_char(key, kb, button) {
+                Some(c) if is_word_char(&c) => kb.word.push_str(&c),
+                _ => kb.word.clear(),
+            },
+        }
+    }
+    if kb.word != before {
+        word_changed(kb);
+    }
+}
+
+fn tap_key(app: &mut AppState, vk: VirtualKey, shift: bool) {
+    app.hid_provider
+        .set_modifiers_routed(app.wvr_server.as_mut(), if shift { SHIFT } else { 0 });
+    app.hid_provider.send_key_routed(app.wvr_server.as_mut(), vk, true);
+    app.hid_provider.send_key_routed(app.wvr_server.as_mut(), vk, false);
+}
+
+/// A suggestion was tapped: the word being typed is replaced by it (and a space follows)
+fn apply_suggestion(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, new: &str) {
+    if kb.chat_mode {
+        for _ in 0..kb.word.chars().count() {
+            kb.chat_text.pop();
+        }
+        kb.chat_text.push_str(new);
+        kb.chat_text.push(' ');
+    } else {
+        for _ in 0..kb.word.chars().count() {
+            tap_key(app, VirtualKey::BackSpace, false);
+        }
+        for ch in new.chars() {
+            if let Some((vk, shift)) = key.char_map.borrow().get(&ch).copied() {
+                tap_key(app, vk, shift);
+            }
+        }
+        tap_key(app, VirtualKey::Space, false);
+        app.hid_provider
+            .set_modifiers_routed(app.wvr_server.as_mut(), kb.modifiers);
+    }
+    kb.word.clear();
+    word_changed(kb);
 }
 
 /// Sends the held modifiers to the system (not in chat mode: nothing may reach the game)
@@ -598,6 +735,11 @@ fn chat_key(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, vk: Virt
     if was_empty != kb.chat_text.is_empty() {
         chat_typing(app, !kb.chat_text.is_empty());
     }
+    let w = trailing_word(&kb.chat_text);
+    if w != kb.word {
+        kb.word = w;
+        word_changed(kb);
+    }
 }
 
 const CHAT_MAX: usize = 144;
@@ -638,6 +780,8 @@ fn chat_send(app: &mut AppState, kb: &mut KeyboardState) {
     }
     chat_typing(app, false);
     kb.chat_text.clear();
+    kb.word.clear();
+    word_changed(kb);
 }
 
 fn handle_press(
@@ -652,10 +796,30 @@ fn handle_press(
             pressed.set(true);
             play_key_click(app);
         }
+        KeyButtonData::Suggest(idx) => {
+            if *idx == 3 {
+                if !keyboard.word.is_empty() {
+                    suggest::engine().add_user_word(&keyboard.word);
+                    Toast::new(
+                        ToastTopic::System,
+                        Some(Translation::from_raw_text("Словник")),
+                        Translation::from_raw_text(&format!("Додано: {}", keyboard.word)),
+                    )
+                    .with_timeout(2.)
+                    .submit(app);
+                    word_changed(keyboard);
+                }
+            } else if let Some(new) = keyboard.suggestions.get(*idx).cloned() {
+                apply_suggestion(app, key, keyboard, &new);
+            }
+            play_key_click(app);
+        }
         KeyButtonData::Chat(kind) => {
             match kind {
                 ChatKind::Toggle => {
                     keyboard.chat_mode = !keyboard.chat_mode;
+                    keyboard.word = if keyboard.chat_mode { trailing_word(&keyboard.chat_text) } else { String::new() };
+                    word_changed(keyboard);
                     if keyboard.chat_mode {
                         // what was held for the system is let go; nothing goes to the game now
                         keyboard.modifiers = 0;
@@ -701,6 +865,7 @@ fn handle_press(
                 .send_key_routed(app.wvr_server.as_mut(), *vk, true);
             pressed.set(true);
             play_key_click(app);
+            track_system_key(keyboard, key, *vk, button);
         }
         KeyButtonData::Modifier { modifier, sticky } if *modifier == SHIFT => {
             // Android-style Shift: tap = one letter, double tap = Caps Lock, tap again = off
@@ -845,6 +1010,10 @@ mod tests {
             keymap_switch_pending: false,
             chat_mode: false,
             chat_text: String::new(),
+            word: String::new(),
+            suggestions: Vec::new(),
+            lang: "en",
+            seen_version: 0,
             caps: false,
             last_shift_tap: None,
         }

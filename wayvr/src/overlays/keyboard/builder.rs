@@ -83,6 +83,8 @@ pub(super) fn create_keyboard_panel(
         .get_widget_id("keyboard_root")
         .context("Element with id 'keyboard_root' not found; keyboard.xml may be out of date.")?;
 
+    let char_map: Rc<std::cell::RefCell<std::collections::HashMap<char, (crate::subsystem::hid::VirtualKey, bool)>>> =
+        Rc::default();
     let has_altgr = keymap.as_ref().is_some_and(|m| XkbKeymap::show_altgr(m));
 
     for row in 0..layout.key_sizes.len() {
@@ -150,6 +152,19 @@ pub(super) fn create_keyboard_panel(
                 }
                 _ => None,
             };
+            if let (KeyButtonData::Key { vk, .. }, Some((a, b))) = (&key.button_state, &chat_chars) {
+                let mut m = char_map.borrow_mut();
+                for (txt, shift) in [(a, false), (b, true)] {
+                    let mut it = txt.chars();
+                    if let (Some(c), None) = (it.next(), it.next()) {
+                        m.entry(c).or_insert((*vk, shift));
+                    }
+                }
+            }
+            let suggest_idx = match key.button_state {
+                KeyButtonData::Suggest(i) => Some(i),
+                _ => None,
+            };
             let chat_kind = match key.button_state {
                 KeyButtonData::Chat(kind) => Some(kind),
                 _ => None,
@@ -215,6 +230,7 @@ pub(super) fn create_keyboard_panel(
                         case_pair: key.case_pair.clone(),
                         chat_chars,
                         shown_text: std::cell::RefCell::new(String::new()),
+                        char_map: char_map.clone(),
                         shown_upper: false.into(),
                         shown_shift: 0.into(),
                     })
@@ -314,6 +330,32 @@ pub(super) fn create_keyboard_panel(
                                     on_press_anim(k.clone(), common, data);
                                 } else {
                                     on_release_anim(k.clone(), common, data);
+                                }
+                                Ok(EventResult::Pass)
+                            }
+                        }),
+                    );
+                }
+
+                if let Some(idx) = suggest_idx.filter(|i| *i < 3) {
+                    // the suggestion strip
+                    panel.add_event_listener(
+                        widget_id,
+                        EventListenerKind::InternalStateChange,
+                        Box::new({
+                            let k = key_state.clone();
+                            move |common, _data, _app, state| {
+                                let shown = state.suggestions.get(idx).cloned().unwrap_or_default();
+                                if *k.shown_text.borrow() != shown
+                                    && let Some(child) = k.labels.first()
+                                {
+                                    if let Some(mut label) = common.state.widgets.get_as::<WidgetLabel>(child.id) {
+                                        label.set_text(
+                                            common,
+                                            Translation::from_raw_text(if shown.is_empty() { " " } else { &shown }),
+                                        );
+                                    }
+                                    *k.shown_text.borrow_mut() = shown;
                                 }
                                 Ok(EventResult::Pass)
                             }

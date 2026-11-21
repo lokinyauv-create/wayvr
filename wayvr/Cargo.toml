@@ -97,6 +97,8 @@ ovr_overlay = {
 prost = { version = "0.14.4", optional = true }
 pure-rust-locales = "0.8.2"
 rosc = { version = "0.11.4", optional = true }
+spellbook = "0.4.2"
+ureq = "3.3.0"
 serde_yaml = "0.9.33"
 signal-hook = "0.4.4"
 smithay = {

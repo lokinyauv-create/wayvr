@@ -11,3 +11,17 @@ Everything in these looks was **created by Claude (AI, Anthropic)** at the reque
 | Colour palettes «Сакура», «Фіолет» (`wgui/src/palette.rs`) | chosen by Claude, colours only | no third-party material |
 
 No images or artwork from the internet were used, so no third-party licenses apply. The fonts are the ones WayVR already ships (Quicksand, SIL OFL).
+
+## Keyboard word suggestions (dictionaries, downloaded at run time)
+
+The virtual keyboard suggests words and fixes typos with Hunspell dictionaries. The dictionaries are **not
+shipped** with WayVR: the program downloads them in the background (every few days) from the open
+[wooorm/dictionaries](https://github.com/wooorm/dictionaries) repository into
+`~/.local/share/wayvr/dictionaries/` together with each dictionary's own `license` file.
+
+- Ukrainian (`uk_UA`): by Andriy Rysin and contributors (the `dict_uk` project), GNU GPL 3 (see `license` next to the dictionary).
+- English (`en_US`): derived from SCOWL by Kevin Atkinson, a permissive (MIT / BSD-style) licence (see `license` next to the dictionary).
+- Spell-checking engine: [`spellbook`](https://crates.io/crates/spellbook) by Nick Spain, MPL-2.0.
+- The authoress's own words go to `~/.config/wayvr/user-dictionary.txt` (stays on her computer).
+
+This feature was written by Claude (AI) for the authoress of this fork.

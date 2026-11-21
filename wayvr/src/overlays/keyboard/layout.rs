@@ -88,6 +88,20 @@ impl Layout {
             });
         }
 
+        if let Some(idx) = key.strip_prefix("SUGGEST_").map(|r| match r {
+            "0" => 0,
+            "1" => 1,
+            "2" => 2,
+            _ => 3, // "ADD"
+        }) {
+            return Some(KeyData {
+                label: vec![if idx == 3 { "+ слово".into() } else { " ".to_string() }],
+                button_state: KeyButtonData::Suggest(idx),
+                cap_type: KeyCapType::Other,
+                case_pair: None,
+            });
+        }
+
         if key == "KEYMAP_CYCLE" {
             button_state = KeyButtonData::KeymapSwitch {
                 layouts: keyboard_layouts.to_vec(),
