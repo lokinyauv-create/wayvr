@@ -71,6 +71,7 @@ impl Layout {
         let key = self.main_layout[row][col].as_ref()?;
         let mut label = Vec::with_capacity(3);
         let mut cap_type = KeyCapType::Letter;
+        let mut case_pair: Option<(String, String)> = None;
         let button_state: KeyButtonData;
 
         if key == "KEYMAP_CYCLE" {
@@ -85,6 +86,7 @@ impl Layout {
                 label: vec![keymap_name.into()],
                 button_state,
                 cap_type: KeyCapType::Other,
+                case_pair: None,
             });
         }
 
@@ -96,7 +98,9 @@ impl Layout {
                         let label1 = keymap.label_for_key(vk, SHIFT);
 
                         if label0.chars().next().is_some_and(char::is_alphabetic) {
-                            label.push(label1);
+                            // letters show lower case; the keycap follows Shift / Caps
+                            label.push(label0.clone());
+                            case_pair = Some((label0, label1));
                             if has_altgr {
                                 cap_type = KeyCapType::LetterAltGr;
                                 label.push(keymap.label_for_key(vk, ALTGR));
@@ -179,6 +183,7 @@ impl Layout {
             label,
             button_state,
             cap_type,
+            case_pair,
         })
     }
 
@@ -244,6 +249,8 @@ pub(super) struct KeyData {
     pub(super) label: Vec<String>,
     pub(super) button_state: KeyButtonData,
     pub(super) cap_type: KeyCapType,
+    /// (lower, upper) for letter keys
+    pub(super) case_pair: Option<(String, String)>,
 }
 
 #[derive(Debug)]

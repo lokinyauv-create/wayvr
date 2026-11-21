@@ -8,7 +8,7 @@ use crate::{
     },
     overlays::keyboard::{ChildWidget, alt_modifier_to_key},
     state::AppState,
-    subsystem::hid::XkbKeymap,
+    subsystem::hid::{SHIFT, XkbKeymap},
     windowing::backend::OverlayEventData,
 };
 use anyhow::Context;
@@ -19,6 +19,8 @@ use wgui::{
     assets::AssetPathRef,
     color::{WguiColor, WguiColorName},
     event::{self, CallbackMetadata, EventListenerKind},
+    i18n::Translation,
+    renderer_vk::text::custom_glyph::CustomGlyphData,
     layout::{LayoutUpdateParams, WidgetID},
     log::LogErr,
     palette::WguiColorPalette,
@@ -192,6 +194,9 @@ pub(super) fn create_keyboard_panel(
                         drawn_state: false.into(),
                         labels,
                         sprites,
+                        case_pair: key.case_pair.clone(),
+                        shown_upper: false.into(),
+                        shown_shift: 0.into(),
                     })
                 };
 
@@ -250,6 +255,68 @@ pub(super) fn create_keyboard_panel(
                         }
                     }),
                 );
+
+                if key_state.case_pair.is_some() {
+                    // letters: lower case normally, upper case under Shift / Caps
+                    panel.add_event_listener(
+                        widget_id,
+                        EventListenerKind::InternalStateChange,
+                        Box::new({
+                            let k = key_state.clone();
+                            move |common, _data, _app, state| {
+                                let upper = state.modifiers & SHIFT != 0;
+                                if upper != k.shown_upper.get()
+                                    && let (Some((lo, up)), Some(child)) = (&k.case_pair, k.labels.first())
+                                {
+                                    k.shown_upper.set(upper);
+                                    if let Some(mut label) = common.state.widgets.get_as::<WidgetLabel>(child.id) {
+                                        label.set_text(
+                                            common,
+                                            Translation::from_raw_text(if upper { up } else { lo }),
+                                        );
+                                    }
+                                }
+                                Ok(EventResult::Pass)
+                            }
+                        }),
+                    );
+                }
+
+                if my_modifier == Some(SHIFT) {
+                    // Shift icon: outline = off, filled = next letter, filled + bar = Caps Lock
+                    panel.add_event_listener(
+                        widget_id,
+                        EventListenerKind::InternalStateChange,
+                        Box::new({
+                            let k = key_state.clone();
+                            move |common, _data, _app, state| {
+                                let mode: u8 = if state.caps {
+                                    2
+                                } else if state.modifiers & SHIFT != 0 {
+                                    1
+                                } else {
+                                    0
+                                };
+                                if mode != k.shown_shift.get()
+                                    && let Some(child) = k.sprites.first()
+                                {
+                                    k.shown_shift.set(mode);
+                                    let path = ["keyboard/shift.svg", "keyboard/shift_on.svg", "keyboard/shift_caps.svg"]
+                                        [mode as usize];
+                                    let globals = common.state.globals.clone();
+                                    if let Ok(glyph) =
+                                        CustomGlyphData::from_assets(&globals, AssetPathRef::BuiltIn(path))
+                                        && let Some(mut sprite) =
+                                            common.state.widgets.get_as::<WidgetSprite>(child.id)
+                                    {
+                                        sprite.set_content(common.alterables, Some(glyph));
+                                    }
+                                }
+                                Ok(EventResult::Pass)
+                            }
+                        }),
+                    );
+                }
 
                 if let Some(modifier) = my_modifier {
                     panel.add_event_listener(

@@ -80,6 +80,8 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         keymap_switch_layouts: app.session.config.keyboard_layouts.clone(),
         keymap_switch_index: 0,
         keymap_switch_pending: false,
+        caps: false,
+        last_shift_tap: None,
     };
 
     let mut backend = KeyboardBackend {
@@ -308,6 +310,10 @@ impl OverlayBackend for KeyboardBackend {
                 if !panel.initialized {
                     panel.init(app)?;
                 }
+                panel.push_event(
+                    app,
+                    &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+                );
                 return Ok(match panel.should_render(app)? {
                     ShouldRender::Should | ShouldRender::Can => ShouldRender::Should,
                     ShouldRender::Unable => ShouldRender::Unable,
@@ -328,6 +334,10 @@ impl OverlayBackend for KeyboardBackend {
                 if !panel.initialized {
                     panel.init(app)?;
                 }
+                panel.push_event(
+                    app,
+                    &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+                );
                 return Ok(match panel.should_render(app)? {
                     ShouldRender::Should | ShouldRender::Can => ShouldRender::Should,
                     ShouldRender::Unable => ShouldRender::Unable,
@@ -345,6 +355,7 @@ impl OverlayBackend for KeyboardBackend {
     }
     fn pause(&mut self, app: &mut AppState) -> anyhow::Result<()> {
         self.panel().state.modifiers = 0;
+        self.panel().state.caps = false;
         app.hid_provider
             .set_modifiers_routed(app.wvr_server.as_mut(), 0);
         self.panel().pause(app)
@@ -399,6 +410,9 @@ struct KeyboardState {
     keymap_switch_layouts: Vec<Arc<str>>,
     keymap_switch_index: usize,
     keymap_switch_pending: bool,
+    /// Caps Lock (double tap on Shift): Shift stays held until tapped again
+    caps: bool,
+    last_shift_tap: Option<std::time::Instant>,
 }
 
 macro_rules! take_and_leave_default {
@@ -421,6 +435,8 @@ impl KeyboardState {
             keymap_switch_layouts: std::mem::take(&mut self.keymap_switch_layouts),
             keymap_switch_index: self.keymap_switch_index,
             keymap_switch_pending: false,
+            caps: self.caps,
+            last_shift_tap: self.last_shift_tap,
         }
     }
 }
@@ -445,6 +461,11 @@ struct KeyState {
     drawn_state: Cell<bool>,
     labels: SmallVec<[ChildWidget; 3]>,
     sprites: SmallVec<[ChildWidget; 1]>,
+    /// (lower, upper) label of a letter key
+    case_pair: Option<(String, String)>,
+    shown_upper: Cell<bool>,
+    /// 0 off, 1 one-shot, 2 caps (what the Shift icon shows)
+    shown_shift: Cell<u8>,
 }
 
 #[derive(Debug)]
@@ -490,6 +511,29 @@ fn handle_press(
             app.hid_provider
                 .send_key_routed(app.wvr_server.as_mut(), *vk, true);
             pressed.set(true);
+            play_key_click(app);
+        }
+        KeyButtonData::Modifier { modifier, sticky } if *modifier == SHIFT => {
+            // Android-style Shift: tap = one letter, double tap = Caps Lock, tap again = off
+            let now = std::time::Instant::now();
+            let double = keyboard
+                .last_shift_tap
+                .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(500));
+            if keyboard.caps {
+                keyboard.caps = false;
+                keyboard.last_shift_tap = None;
+                sticky.set(false); // released with this tap
+            } else if keyboard.modifiers & SHIFT != 0 && double {
+                keyboard.caps = true;
+                keyboard.last_shift_tap = None;
+                sticky.set(true);
+            } else {
+                sticky.set(keyboard.modifiers & SHIFT == 0);
+                keyboard.last_shift_tap = Some(now);
+            }
+            keyboard.modifiers |= SHIFT;
+            app.hid_provider
+                .set_modifiers_routed(app.wvr_server.as_mut(), keyboard.modifiers);
             play_key_click(app);
         }
         KeyButtonData::Modifier { modifier, sticky } => {
@@ -543,6 +587,9 @@ fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardSta
             pressed.set(false);
 
             for m in &AUTO_RELEASE_MODS {
+                if *m == SHIFT && keyboard.caps {
+                    continue;
+                }
                 if keyboard.modifiers & *m != 0 {
                     keyboard.modifiers &= !*m;
                 }
