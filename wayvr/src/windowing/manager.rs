@@ -37,7 +37,7 @@ use crate::{
         OverlayID, OverlaySelector,
         backend::{OverlayEventData, OverlayMeta},
         set::OverlayWindowSet,
-        yaw_frame,
+        gaze_frame, yaw_frame,
         magnet::{self, ScreenMagnet},
         window::{
             OverlayCategory, OverlayWindowData, save_transform, scalar_scale,
@@ -1339,8 +1339,10 @@ impl<T> OverlayWindowManager<T> {
     /// Hidden screens and a hidden keyboard are moved too but stay hidden:
     /// they show up at the new place when they are turned on.
     fn reset_layout(&mut self, app: &mut AppState) -> anyhow::Result<()> {
-        // where she looks: her turn and height only (the tilt of her head does not matter)
-        let gaze = yaw_frame(app.input_state.hmd);
+        // where she looks: her turn, height and up/down look (never the sideways tilt of the head)
+        let gaze = gaze_frame(app.input_state.hmd);
+        let yaw = yaw_frame(app.input_state.hmd);
+        let level = (-app.input_state.hmd.z_axis).y.abs() < 15f32.to_radians().sin();
 
         let mut shown: Vec<(OverlayID, Arc<str>)> = Vec::new();
         let mut hidden: Vec<(OverlayID, Arc<str>)> = Vec::new();
@@ -1408,8 +1410,10 @@ impl<T> OverlayWindowManager<T> {
                 .frame_meta()
                 .map_or(kbd_width * 0.4, |m| kbd_width * m.extent[1] as f32 / m.extent[0].max(1) as f32);
             let tilt = Quat::from_rotation_x(magnet::TILT_DEG.to_radians());
+            let mut base = yaw; // the keyboard is in front of her hands: only her turn counts
             let local = match &middle {
-                Some((name, screen_local, height)) => {
+                Some((name, screen_local, height)) if level => {
+                    base = gaze;
                     // under the middle screen, in its plane
                     let docked = Affine3A::from_scale_rotation_translation(
                         Vec3::splat(kbd_width),
@@ -1422,7 +1426,8 @@ impl<T> OverlayWindowManager<T> {
                     });
                     magnet::unscaled(screen_local) * docked
                 }
-                None => {
+                _ => {
+                    // not looking level (or no screen): chest height in front of her, no dock
                     app.keyboard_dock = None;
                     Affine3A::from_scale_rotation_translation(
                         Vec3::splat(kbd_width),
@@ -1431,7 +1436,7 @@ impl<T> OverlayWindowManager<T> {
                     )
                 }
             };
-            self.place_overlay(app, kbd_id, gaze * local);
+            self.place_overlay(app, kbd_id, base * local);
         }
         Ok(())
     }

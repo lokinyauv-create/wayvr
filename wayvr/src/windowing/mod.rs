@@ -49,6 +49,19 @@ pub fn yaw_frame(hmd: Affine3A) -> Affine3A {
     Affine3A::from_cols(x, Vec3A::Y, z, hmd.translation)
 }
 
+/// Like `yaw_frame`, but with the up/down look (pitch) of the head kept; still no roll.
+/// Used once, at the moment something is placed where she looks.
+pub fn gaze_frame(hmd: Affine3A) -> Affine3A {
+    let fwd = -hmd.z_axis;
+    if fwd.x.hypot(fwd.z) < 0.2 {
+        return yaw_frame(hmd); // looking straight up/down: no stable turn
+    }
+    let z = -fwd.normalize();
+    let x = Vec3A::Y.cross(z).normalize();
+    let y = z.cross(x).normalize();
+    Affine3A::from_cols(x, y, z, hmd.translation)
+}
+
 pub fn snap_upright(transform: Affine3A, up_dir: Vec3A) -> Affine3A {
     if transform.x_axis.dot(up_dir).abs() < 0.2 {
         let scale = scalar_scale(&transform);
@@ -114,6 +127,17 @@ mod tests {
                 assert!(close(&base[1], &tilted[1]), "keyboard differs: yaw {yaw} pitch {pitch} roll {roll}");
             }
         }
+    }
+
+    #[test]
+    fn gaze_frame_keeps_pitch_but_not_roll() {
+        let a = gaze_frame(head(40.0, 25.0, 0.0));
+        let b = gaze_frame(head(40.0, 25.0, 30.0));
+        assert!(close(&a, &b));
+        // looking up 25 degrees: the frame's forward points up by 25 degrees
+        assert!(((-a.z_axis).y - 25f32.to_radians().sin()).abs() < 1e-4);
+        // and it differs from the level frame
+        assert!(!close(&a, &yaw_frame(head(40.0, 25.0, 0.0))));
     }
 
     #[test]

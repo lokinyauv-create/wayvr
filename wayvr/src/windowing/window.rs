@@ -8,7 +8,7 @@ use crate::{
     subsystem::input::InputFocus,
     windowing::{
         backend::{FrameMeta, OverlayBackend, RenderResources, ShouldRender},
-        snap_upright, yaw_frame,
+        gaze_frame, snap_upright, yaw_frame,
     },
 };
 
@@ -228,7 +228,11 @@ impl OverlayWindowConfig {
 
         // Floating is placed relative to the *upright* head (turn only, no tilt): the same frame
         // `save_transform` stores offsets in. A tilted head used to tilt the whole layout.
+        // a monitor / mirror that has never been moved appears where she looks (up/down included)
+        let looks = matches!(self.category, OverlayCategory::Screen | OverlayCategory::Mirror)
+            && state.saved_transform.is_none();
         let parent_transform = match state.positioning {
+            Positioning::Floating if looks => gaze_frame(app.input_state.hmd),
             Positioning::Floating | Positioning::FollowHead { .. } => yaw_frame(app.input_state.hmd),
             Positioning::FollowHand { hand, .. } => app.input_state.pointers[hand as usize].pose,
             Positioning::Anchored => app.anchor,
