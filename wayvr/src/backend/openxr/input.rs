@@ -85,6 +85,14 @@ pub(super) struct OpenXrInputSource {
     pub hand_inputs: [HandInputs; 2],
 }
 
+static GRAB_FORCE_ON: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// the pressure (`squeeze/force`) at which a grab may start; follows the setting
+fn grab_force_on() -> f32 {
+    let v = f32::from_bits(GRAB_FORCE_ON.load(std::sync::atomic::Ordering::Relaxed));
+    if v == 0.0 { 0.10 } else { v }
+}
+
 pub(super) struct OpenXrPointer {
     source: OpenXrHandSource,
     space: xr::Space,
@@ -266,6 +274,8 @@ pub(super) struct OpenXrHandSource {
     grip: xr::Action<xr::Posef>,
     click: CustomClickAction,
     grab: CustomClickAction,
+    /// real pressure on the grip (Index `squeeze/force`): touching the sensors gives none
+    grab_force: xr::Action<f32>,
     alt_click: CustomClickAction,
     show_hide: CustomClickAction,
     toggle_dashboard: CustomClickAction,
@@ -362,6 +372,7 @@ impl OpenXrInputSource {
             p.source.grab.set_threshold([(grab_on - 0.05).max(0.05), grab_on]);
         }
         wlx_common::grab_live::publish_start(grab_on);
+        GRAB_FORCE_ON.store(app.session.config.grab_force.clamp(0.02, 0.6).to_bits(), std::sync::atomic::Ordering::Relaxed);
 
         if app.input_state.learn_mode {
             let mut pressed = None;
@@ -749,6 +760,14 @@ impl OpenXrPointer {
         // 0.05 below it. Free movement of single fingers never reaches it. A short confirmation
         // (100 ms) keeps one-frame spikes from grabbing.
         let squeezed = self.source.grab.state(pointer.before.grab, xr)?;
+        // Real pressure is required as well: resting fingers on the sensors raise `squeeze/value`
+        // but give no `squeeze/force`. Without a force reading (profile without it) the value decides.
+        let force_state = self.source.grab_force.state(&xr.session, xr::Path::NULL).ok();
+        let force = force_state.as_ref().filter(|f| f.is_active).map(|f| f.current_state);
+        let f_on = grab_force_on();
+        let force_ok = force.is_none_or(|f| f >= if pointer.before.grab { f_on * 0.6 } else { f_on });
+        wlx_common::grab_live::publish_force(pointer.idx, force);
+        let squeezed = squeezed && force_ok;
         let confirmed = if !squeezed {
             self.grab_since = None;
             false
@@ -867,6 +886,7 @@ impl OpenXrHandSource {
             grip: action_grip,
             click: CustomClickAction::new(action_set, "click", side)?,
             grab: CustomClickAction::new(action_set, "grab", side)?,
+            grab_force: action_set.create_action::<f32>(&format!("{side}_grab_force"), &format!("{side} grab force"), &[])?,
             scroll: action_scroll,
             alt_click: CustomClickAction::new(action_set, "alt_click", side)?,
             show_hide: CustomClickAction::new(action_set, "show_hide", side)?,
@@ -1150,6 +1170,11 @@ fn suggest_bindings(
                     let path = format!("/user/hand/{}/input/{}", l.side, l.input);
                     if let Some(p) = to_paths(Some(path.as_str()), instance) {
                         bindings.push(xr::Binding::new(&l.action, p));
+                    }
+                }
+                for (i, side) in ["left", "right"].iter().enumerate() {
+                    if let Some(p) = to_paths(Some(format!("/user/hand/{side}/input/squeeze/force").as_str()), instance) {
+                        bindings.push(xr::Binding::new(&hands[i].grab_force, p));
                     }
                 }
                 for a in analog {

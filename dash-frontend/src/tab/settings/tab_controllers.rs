@@ -45,11 +45,11 @@ fn grab_text(hand: usize) -> String {
 		.map(|i| if i == mark { '│' } else if i < filled { '█' } else { '░' })
 		.collect();
 	format!(
-		"{}  {bar}  середній/безіменний/мізинець {:.2}  вказівний {:.2}  кістки {}  {}",
+		"{}  {bar}  дотик/значення {:.2}  СИЛА {}  вказівний {:.2}  {}",
 		if hand == 0 { "Ліва " } else { "Права" },
 		v,
+		wlx_common::grab_live::force(hand).map_or("— (немає)".to_string(), |f| format!("{f:.2}")),
 		wlx_common::grab_live::trigger(hand),
-		wlx_common::grab_live::curl(hand).map_or("—".to_string(), |c| format!("{c:.2}")),
 		if held { "● ТРИМАЄ" } else { "" }
 	)
 }
@@ -59,6 +59,7 @@ impl State {
 		let c = options_category_text(mp, id_parent, "Контролери", "@/dashboard/vr.svg")?;
 		// how hard the grip has to be squeezed to grab an overlay (applies at once)
 		options_slider_f32(mp, c, SettingType::GrabSensitivity, 0.15, 0.95, 0.05)?;
+		options_slider_f32(mp, c, SettingType::GrabForce, 0.03, 0.4, 0.01)?;
 		// live squeeze of both hands: shows at which squeeze the grab starts (and lights up when it does)
 		let mut grab_labels = [WidgetID::default(); 2];
 		for (i, id) in grab_labels.iter_mut().enumerate() {

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 static VALUE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static HELD: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 static TRIGGER: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+static FORCE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static CURL: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 /// the squeeze at which a grab starts (what is really applied)
 static START: AtomicU32 = AtomicU32::new(0);
@@ -53,4 +54,16 @@ pub fn publish_trigger(hand: usize, v: f32) {
 
 pub fn trigger(hand: usize) -> f32 {
 	f32::from_bits(TRIGGER[hand.min(1)].load(Ordering::Relaxed))
+}
+
+/// Squeeze force of a hand (None = no force reading from the runtime)
+pub fn publish_force(hand: usize, f: Option<f32>) {
+	if hand < 2 {
+		FORCE[hand].store(f.unwrap_or(-1.0).to_bits(), Ordering::Relaxed);
+	}
+}
+
+pub fn force(hand: usize) -> Option<f32> {
+	let f = f32::from_bits(FORCE[hand.min(1)].load(Ordering::Relaxed));
+	(f >= 0.0).then_some(f)
 }
