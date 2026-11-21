@@ -67,6 +67,13 @@ fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'static str,
             "Параметри",
             "Кольори, кнопки годинника, вигляд",
         ),
+        "fix_floor" => (
+            "btn_fix_floor",
+            "::PlayspaceFixFloor",
+            "@/watch/fix-floor.svg",
+            "Підлога",
+            "Виправити підлогу: поклади контролер на підлогу, є 5 секунд",
+        ),
         "edit" => (
             "btn_edit_mode",
             "::EditToggle",

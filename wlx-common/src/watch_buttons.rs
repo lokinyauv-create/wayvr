@@ -61,7 +61,6 @@ pub const BUILTIN: &[(&str, &str)] = &[
 	("keyboard", "Клавіатура"),
 	("trackers", "Калібрування трекерів"),
 	("fix_floor", "Виправити підлогу (поклади контролер на підлогу)"),
-	("whisper", "Голосове введення (Whisper: говориш — текст пишеться)"),
 ];
 
 /// Icon of a built-in button as a dashboard asset, and its short name (as on the watch)
@@ -73,7 +72,6 @@ pub fn builtin_look(id: &str) -> Option<(&'static str, &'static str)> {
 		"keyboard" => ("@/dashboard/watch_keyboard.svg", "Клавіатура"),
 		"trackers" => ("@/dashboard/watch_track.svg", "Трекери"),
 		"fix_floor" => ("@/dashboard/watch_fix-floor.svg", "Підлога"),
-		"whisper" => ("@/dashboard/watch_whisper_mic.svg", "Голос"),
 		_ => return None,
 	})
 }
@@ -107,6 +105,15 @@ pub fn load_plugins() -> Vec<(String, WatchPlugin)> {
 			}
 			let stem = path.file_stem()?.to_str()?.to_owned();
 			let text = std::fs::read_to_string(&path).ok()?;
+			// a button file always has a "press" command; other JSON files here (settings, tokens of
+			// a button's script) are not buttons and are skipped without a warning
+			let is_button = serde_json::from_str::<serde_json::Value>(&text)
+				.ok()
+				.is_some_and(|v| v.get("press").is_some());
+			if !is_button {
+				log::debug!("Not a watch button: {}", path.display());
+				return None;
+			}
 			match serde_json::from_str::<WatchPlugin>(&text) {
 				Ok(plugin) => Some((format!("{PLUGIN_PREFIX}{stem}"), plugin)),
 				Err(e) => {
