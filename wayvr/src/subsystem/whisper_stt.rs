@@ -146,6 +146,11 @@ impl WhisperStt {
         })
     }
 
+    /// Language of the next recordings ("uk", "en", "auto")
+    pub fn set_language(&mut self, lang: &str) {
+        self.config.language = Some(lang.to_string());
+    }
+
     /// starts a fresh capture stream and a transcription worker
     pub fn ptt_start(&mut self) -> Result<mpsc::Receiver<PttProgress>, WhisperSttError> {
         self.unload_at = Instant::now() + UNLOAD_AFTER;

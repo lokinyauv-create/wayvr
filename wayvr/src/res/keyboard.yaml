@@ -36,7 +36,7 @@ key_sizes:
 # - ~ (null) will leave an empty space with the corresponding size from key_sizes
 main_layout:
     - ["VRCHAT_TOGGLE", "VRCHAT_TEXT", "VRCHAT_CLEAR", "KEYMAP_CYCLE"]
-    - ["SUGGEST_0", "SUGGEST_1", "SUGGEST_2", "SUGGEST_ADD", ~]
+    - ["SUGGEST_0", "SUGGEST_1", "SUGGEST_2", "SUGGEST_ADD", "VOICE"]
     - ["Escape", ~, "F1", "F2", "F3", "F4", ~, "F5", "F6", "F7", "F8", ~, "F9", "F10", "F11", "F12", ~, "Print", "Scroll", "Pause", ~, "Copy", "Paste", ~]
     - ["Oem3", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N0", "Minus", "Plus", "BackSpace", ~, "Insert", "Home", "Prior", ~, "NumLock", "KP_Divide", "KP_Multiply", "KP_Subtract"]
     - ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "Oem4", "Oem6", "Oem5", ~, "Delete", "End", "Next", ~, "KP_7", "KP_8", "KP_9", "KP_Add"]

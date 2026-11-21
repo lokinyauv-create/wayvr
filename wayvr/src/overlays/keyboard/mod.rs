@@ -18,6 +18,7 @@ use crate::{
     overlays::keyboard::builder::create_keyboard_panel,
     state::AppState,
     subsystem::{
+        clipboard::ClipboardProvider,
         dbus::DbusConnector,
         hid::{
             ALT, ALTGR, CTRL, KeyModifier, SHIFT, SUPER, VirtualKey, WheelDelta, XkbKeymap,
@@ -49,6 +50,7 @@ use wlx_common::{
 pub mod builder;
 mod layout;
 pub mod suggest;
+mod model_update;
 
 /// Set when the user works with a monitor / mirror: VRChat chat mode then switches off
 /// and the typing goes to the system again
@@ -64,6 +66,22 @@ const SYSTEM_LAYOUT_ALIASES: [&str; 5] = ["mozc", "pinyin", "hangul", "sayura", 
 
 fn layout_file() -> std::path::PathBuf {
     wlx_common::config_io::get_config_root().join("keyboard_layout.txt")
+}
+
+fn make_clipboard(app: &AppState) -> Option<Box<dyn ClipboardProvider>> {
+    use crate::subsystem::clipboard;
+    use wlx_common::DesktopBackend;
+    match app.feats.desktop_backend {
+        #[cfg(feature = "wayland")]
+        DesktopBackend::Wayland => clipboard::wl::Provider::new()
+            .ok()
+            .map(|p| Box::new(p) as Box<dyn ClipboardProvider>),
+        #[cfg(feature = "x11")]
+        DesktopBackend::X11 => clipboard::x11::Provider::new()
+            .ok()
+            .map(|p| Box::new(p) as Box<dyn ClipboardProvider>),
+        _ => None,
+    }
 }
 
 pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
@@ -90,6 +108,8 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
     } else {
         app.session.config.keyboard_layouts.clone()
     };
+    #[cfg(feature = "whisper")]
+    model_update::spawn_check(app.session.config.whisper_model.to_string());
     let saved_idx = std::fs::read_to_string(layout_file())
         .ok()
         .and_then(|t| kb_layouts.iter().position(|l| **l == *t.trim()));
@@ -112,6 +132,10 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         suggestions: Vec::new(),
         lang: "en",
         seen_version: 0,
+        voice: VoiceState::Idle,
+        voice_since: None,
+        voice_text: None,
+        clipboard_provider: make_clipboard(app),
     };
 
     let mut backend = KeyboardBackend {
@@ -359,6 +383,45 @@ impl OverlayBackend for KeyboardBackend {
                 &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
             );
         }
+        // a different Whisper model file exists online: tell, never download on its own
+        if model_update::UPDATE_AVAILABLE.swap(false, Ordering::Relaxed) {
+            Toast::new(
+                ToastTopic::System,
+                Some(Translation::from_raw_text("Розпізнавання мови")),
+                Translation::from_raw_text("Є нова версія моделі Whisper. Нічого не завантажено — скажи Claude «онови модель», якщо хочеш."),
+            )
+            .with_timeout(12.)
+            .submit(app);
+        }
+        // speech from Whisper
+        if self.panel().state.voice != VoiceState::Idle {
+            let since = self.panel().state.voice_since;
+            let st = self.panel().state.voice;
+            let mut changed = false;
+            if st == VoiceState::Recording && since.is_some_and(|t| t.elapsed().as_secs() > 35) {
+                // release was lost: the recording ended by itself
+                self.panel().state.voice = VoiceState::Processing;
+                changed = true;
+            }
+            if let Some(w) = app.whisper_sst.as_mut()
+                && self.panel().state.voice == VoiceState::Processing
+                && let Some(text) = w.take_transcription()
+            {
+                let kb = &mut self.panel().state;
+                kb.voice = VoiceState::Idle;
+                voice_result(kb, &text);
+                changed = true;
+            } else if st == VoiceState::Processing && since.is_some_and(|t| t.elapsed().as_secs() > 90) {
+                self.panel().state.voice = VoiceState::Idle;
+                changed = true;
+            }
+            if changed {
+                self.panel().push_event(
+                    app,
+                    &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+                );
+            }
+        }
         // fresh suggestions from the background thread
         let ver = suggest::engine().version();
         if ver != self.panel().state.seen_version {
@@ -502,6 +565,11 @@ struct KeyboardState {
     suggestions: Vec<String>,
     lang: &'static str,
     seen_version: u64,
+    voice: VoiceState,
+    voice_since: Option<std::time::Instant>,
+    /// recognized speech waiting to be corrected and pasted (system mode)
+    voice_text: Option<String>,
+    clipboard_provider: Option<Box<dyn ClipboardProvider>>,
     /// Caps Lock (double tap on Shift): Shift stays held until tapped again
     caps: bool,
     last_shift_tap: Option<std::time::Instant>,
@@ -535,6 +603,10 @@ impl KeyboardState {
             suggestions: std::mem::take(&mut self.suggestions),
             lang: self.lang,
             seen_version: self.seen_version,
+            voice: self.voice,
+            voice_since: self.voice_since,
+            voice_text: self.voice_text.take(),
+            clipboard_provider: self.clipboard_provider.take(),
         }
     }
 }
@@ -596,6 +668,15 @@ enum KeyButtonData {
     Chat(ChatKind),
     /// 0..2 = a suggestion, 3 = "add the word to my dictionary"
     Suggest(usize),
+    /// push to talk (Whisper)
+    Voice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceState {
+    Idle,
+    Recording,
+    Processing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -679,6 +760,12 @@ fn apply_suggestion(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, 
         }
         kb.chat_text.push_str(new);
         kb.chat_text.push(' ');
+    } else if let Some(t) = kb.voice_text.as_mut() {
+        for _ in 0..kb.word.chars().count() {
+            t.pop();
+        }
+        t.push_str(new);
+        t.push(' ');
     } else {
         for _ in 0..kb.word.chars().count() {
             tap_key(app, VirtualKey::BackSpace, false);
@@ -696,9 +783,97 @@ fn apply_suggestion(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, 
     word_changed(kb);
 }
 
+
+/// Recognized speech is typed into the system: through the clipboard and Ctrl+V
+fn paste_text(app: &mut AppState, kb: &mut KeyboardState, text: &str) {
+    use crate::subsystem::input::InputFocus;
+    let ok = match app.hid_provider.get_input_focus() {
+        InputFocus::WayVR => {
+            if let Some(wvr) = app.wvr_server.as_mut() {
+                wvr.set_clipboard(text);
+                true
+            } else {
+                false
+            }
+        }
+        InputFocus::PhysicalScreen => kb.clipboard_provider.as_mut().is_some_and(|c| {
+            c.set_clipboard_utf8(text);
+            true
+        }),
+    };
+    if ok {
+        for (vk, down) in [
+            (VirtualKey::LCtrl, true),
+            (VirtualKey::V, true),
+            (VirtualKey::V, false),
+            (VirtualKey::LCtrl, false),
+        ] {
+            app.hid_provider.send_key_routed(app.wvr_server.as_mut(), vk, down);
+        }
+    }
+}
+
+/// Keys edit the recognized text before it is pasted
+fn compose_key(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, vk: VirtualKey, button: MouseButtonEvent) {
+    let Some(mut text) = kb.voice_text.take() else {
+        return;
+    };
+    match vk {
+        VirtualKey::BackSpace => {
+            text.pop();
+        }
+        VirtualKey::Return | VirtualKey::KP_Enter => {
+            if !text.trim().is_empty() {
+                paste_text(app, kb, text.trim());
+            }
+            kb.word.clear();
+            word_changed(kb);
+            return; // voice_text stays None: done
+        }
+        VirtualKey::Escape => {
+            kb.word.clear();
+            word_changed(kb);
+            return;
+        }
+        VirtualKey::Space => text.push(' '),
+        _ => {
+            if let Some(c) = typed_char(key, kb, button) {
+                text.push_str(&c);
+            }
+        }
+    }
+    let w = trailing_word(&text);
+    kb.voice_text = Some(text);
+    if w != kb.word {
+        kb.word = w;
+        word_changed(kb);
+    }
+}
+
+/// Speech arrived from Whisper
+fn voice_result(kb: &mut KeyboardState, text: &str) {
+    let t = text.trim();
+    if t.is_empty() {
+        return;
+    }
+    if kb.chat_mode {
+        if !kb.chat_text.is_empty() && !kb.chat_text.ends_with(' ') {
+            kb.chat_text.push(' ');
+        }
+        kb.chat_text.push_str(t);
+        let cut: String = kb.chat_text.chars().take(CHAT_MAX).collect();
+        kb.chat_text = cut;
+        kb.word = trailing_word(&kb.chat_text);
+    } else {
+        kb.voice_text = Some(t.to_string());
+        kb.word = trailing_word(t);
+    }
+    word_changed(kb);
+}
+
 /// Sends the held modifiers to the system (not in chat mode: nothing may reach the game)
 fn sync_mods(app: &mut AppState, keyboard: &KeyboardState) {
-    if keyboard.chat_mode {
+    if keyboard.chat_mode || keyboard.voice_text.is_some() {
         return;
     }
     app.hid_provider
@@ -791,6 +966,27 @@ fn handle_press(
     button: MouseButtonEvent,
 ) {
     match &key.button_state {
+        KeyButtonData::Key { vk, pressed } if !keyboard.chat_mode && keyboard.voice_text.is_some() => {
+            compose_key(app, key, keyboard, *vk, button);
+            pressed.set(true);
+            play_key_click(app);
+        }
+        KeyButtonData::Voice => {
+            if keyboard.voice == VoiceState::Idle && crate::overlays::whisper::ensure_whisper(app) {
+                let lang = keyboard.lang;
+                if let Some(w) = app.whisper_sst.as_mut() {
+                    w.set_language(lang);
+                    match w.ptt_start() {
+                        Ok(_progress) => {
+                            keyboard.voice = VoiceState::Recording;
+                            keyboard.voice_since = Some(std::time::Instant::now());
+                        }
+                        Err(e) => log::error!("Could not start Whisper transcription: {e:?}"),
+                    }
+                }
+            }
+            play_key_click(app);
+        }
         KeyButtonData::Key { vk, pressed } if keyboard.chat_mode => {
             chat_key(app, key, keyboard, *vk, button);
             pressed.set(true);
@@ -833,6 +1029,7 @@ fn handle_press(
                 ChatKind::Clear => {
                     // clears the typed text and also the bubble of an already sent message
                     keyboard.chat_text.clear();
+                    keyboard.voice_text = None;
                     #[cfg(feature = "osc")]
                     if let Some(s) = app.osc_sender.as_ref() {
                         let _ = s.send_message(
@@ -842,7 +1039,18 @@ fn handle_press(
                     }
                     chat_typing(app, false);
                 }
-                ChatKind::Text => {}
+                ChatKind::Text => {
+                    // a tap on the text bar pastes the recognized speech
+                    if !keyboard.chat_mode
+                        && let Some(t) = keyboard.voice_text.take()
+                    {
+                        if !t.trim().is_empty() {
+                            paste_text(app, keyboard, t.trim());
+                        }
+                        keyboard.word.clear();
+                        word_changed(keyboard);
+                    }
+                }
             }
             play_key_click(app);
         }
@@ -937,7 +1145,17 @@ fn handle_press(
 
 fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardState) -> bool {
     match &key.button_state {
-        KeyButtonData::Key { pressed, .. } if keyboard.chat_mode => {
+        KeyButtonData::Voice => {
+            if keyboard.voice == VoiceState::Recording {
+                if let Some(w) = app.whisper_sst.as_mut() {
+                    let _ = w.ptt_end();
+                }
+                keyboard.voice = VoiceState::Processing;
+                keyboard.voice_since = Some(std::time::Instant::now());
+            }
+            true
+        }
+        KeyButtonData::Key { pressed, .. } if keyboard.chat_mode || keyboard.voice_text.is_some() => {
             pressed.set(false);
             for m in &AUTO_RELEASE_MODS {
                 if *m == SHIFT && keyboard.caps {
@@ -1014,6 +1232,10 @@ mod tests {
             suggestions: Vec::new(),
             lang: "en",
             seen_version: 0,
+            voice: VoiceState::Idle,
+            voice_since: None,
+            voice_text: None,
+            clipboard_provider: None,
             caps: false,
             last_shift_tap: None,
         }

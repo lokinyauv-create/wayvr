@@ -102,6 +102,15 @@ impl Layout {
             });
         }
 
+        if key == "VOICE" {
+            return Some(KeyData {
+                label: vec!["Голос".into()],
+                button_state: KeyButtonData::Voice,
+                cap_type: KeyCapType::Other,
+                case_pair: None,
+            });
+        }
+
         if key == "KEYMAP_CYCLE" {
             button_state = KeyButtonData::KeymapSwitch {
                 layouts: keyboard_layouts.to_vec(),

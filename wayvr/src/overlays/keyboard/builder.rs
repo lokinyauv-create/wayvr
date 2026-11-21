@@ -35,7 +35,7 @@ use wgui::{
 
 use super::{
     KeyButtonData, KeyState, KeyboardState, handle_press, handle_release,
-    ChatKind,
+    ChatKind, VoiceState,
     layout::{self, KeyCapType},
 };
 
@@ -363,6 +363,25 @@ pub(super) fn create_keyboard_panel(
                     );
                 }
 
+                if matches!(key_state.button_state, KeyButtonData::Voice) {
+                    // lit while recording
+                    panel.add_event_listener(
+                        widget_id,
+                        EventListenerKind::InternalStateChange,
+                        Box::new({
+                            let k = key_state.clone();
+                            move |common, data, _app, state| {
+                                if state.voice == VoiceState::Recording {
+                                    on_press_anim(k.clone(), common, data);
+                                } else {
+                                    on_release_anim(k.clone(), common, data);
+                                }
+                                Ok(EventResult::Pass)
+                            }
+                        }),
+                    );
+                }
+
                 if chat_kind == Some(ChatKind::Text) {
                     // the text typed so far is shown on the keyboard
                     panel.add_event_listener(
@@ -371,7 +390,15 @@ pub(super) fn create_keyboard_panel(
                         Box::new({
                             let k = key_state.clone();
                             move |common, _data, _app, state| {
-                                let shown = if !state.chat_mode {
+                                let shown = if state.voice == VoiceState::Recording {
+                                    "● ЗАПИС… говори, відпусти кнопку «Голос», щоб розпізнати".to_string()
+                                } else if state.voice == VoiceState::Processing {
+                                    "Розпізнаю мову…".to_string()
+                                } else if let Some(t) = state.voice_text.as_ref().filter(|_| !state.chat_mode) {
+                                    let n = t.chars().count();
+                                    let tail: String = t.chars().skip(n.saturating_sub(60)).collect();
+                                    format!("Голос: {}{tail}▏  · тап сюди або Enter — вставити, «Стерти» — скасувати", if n > 60 { "…" } else { "" })
+                                } else if !state.chat_mode {
                                     "Пишу в: СИСТЕМУ (у вікно з фокусом)   ·   «Чат VRChat» — писати в гру".to_string()
                                 } else if state.chat_text.is_empty() {
                                     "Пишу в: VRChat — Enter надсилає".to_string()

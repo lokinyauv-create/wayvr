@@ -174,6 +174,43 @@ fn reset_progress_state(common: &mut CallbackDataCommon, state: &WhisperState) {
         .push(LayoutTask::StopAnimation(state.id_rect_vu_meter, 0));
 }
 
+/// Loads the Whisper engine when it is not loaded yet (toasts when the model is missing).
+/// Used by the voice key of the keyboard.
+pub fn ensure_whisper(app: &mut AppState) -> bool {
+    if app.whisper_sst.is_some() {
+        return true;
+    }
+    let model_path = data_dir::get_path("whisper").join(app.session.config.whisper_model.as_ref());
+    if !model_path.is_file() {
+        Toast::new(
+            ToastTopic::System,
+            Some(Translation::from_translation_key("WHISPER.MODEL_NOT_DOWNLOADED")),
+            Translation::from_translation_key("WHISPER.DOWNLOAD_GUIDANCE"),
+        )
+        .with_timeout(5.)
+        .with_sound(true)
+        .submit(app);
+        return false;
+    }
+    match WhisperStt::new(model_path).log_err("Error while starting Whisper engine") {
+        Ok(x) => {
+            app.whisper_sst = Some(x);
+            true
+        }
+        Err(e) => {
+            Toast::new(
+                ToastTopic::System,
+                Some(Translation::from_translation_key("WHISPER.INIT_ERROR")),
+                Translation::from_raw_text_string(e.to_string()),
+            )
+            .with_timeout(5.)
+            .with_sound(true)
+            .submit(app);
+            false
+        }
+    }
+}
+
 pub fn create_whisper(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
     let clipboard_provider: Option<Box<dyn ClipboardProvider>> = match app.feats.desktop_backend {
         #[cfg(feature = "wayland")]
