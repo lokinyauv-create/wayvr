@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static VALUE: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static HELD: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static CURL: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 /// the squeeze at which a grab starts (what is really applied)
 static START: AtomicU32 = AtomicU32::new(0);
 
@@ -29,4 +30,16 @@ pub fn get(hand: usize) -> (f32, bool) {
 
 pub fn start() -> f32 {
 	f32::from_bits(START.load(Ordering::Relaxed))
+}
+
+/// Fist curl 0..1 of a hand (None = no skeleton from the runtime)
+pub fn publish_curl(hand: usize, curl: Option<f32>) {
+	if hand < 2 {
+		CURL[hand].store(curl.unwrap_or(-1.0).to_bits(), Ordering::Relaxed);
+	}
+}
+
+pub fn curl(hand: usize) -> Option<f32> {
+	let c = f32::from_bits(CURL[hand.min(1)].load(Ordering::Relaxed));
+	(c >= 0.0).then_some(c)
 }

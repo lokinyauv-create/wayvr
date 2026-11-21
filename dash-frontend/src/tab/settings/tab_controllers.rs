@@ -45,9 +45,10 @@ fn grab_text(hand: usize) -> String {
 		.map(|i| if i == mark { '│' } else if i < filled { '█' } else { '░' })
 		.collect();
 	format!(
-		"{}  {bar}  {:.2}  {}",
+		"{}  {bar}  стиск {:.2}  кулак {}  {}",
 		if hand == 0 { "Ліва " } else { "Права" },
 		v,
+		wlx_common::grab_live::curl(hand).map_or("—".to_string(), |c| format!("{c:.2}")),
 		if held { "● ТРИМАЄ" } else { "" }
 	)
 }

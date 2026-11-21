@@ -85,10 +85,48 @@ pub(super) struct OpenXrInputSource {
     pub hand_inputs: [HandInputs; 2],
 }
 
+static GRAB_CURL_ON: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// the fist curl at which a grab starts: follows the slider (a firmer setting wants a tighter fist)
+fn xr_grab_curl_on() -> f32 {
+    let v = f32::from_bits(GRAB_CURL_ON.load(std::sync::atomic::Ordering::Relaxed));
+    if v == 0.0 { 0.6 } else { v }
+}
+
 pub(super) struct OpenXrPointer {
     source: OpenXrHandSource,
     space: xr::Space,
     grip_space: xr::Space,
+    /// skeleton of the controller (XR_EXT_hand_tracking), made on first use
+    hand_tracker: Option<xr::HandTracker>,
+    hand_tracker_failed: bool,
+}
+
+/// How curled the fist is, 0 (open) .. 1 (closed): the middle, ring and little fingers together.
+/// A finger's curl is how much shorter the straight line proximal→tip is than the finger's bones.
+fn fist_curl(joints: &xr::HandJointLocations) -> Option<f32> {
+    use xr::HandJoint as J;
+    let pos = |j: J| {
+        let l = &joints[j.into_raw() as usize];
+        l.location_flags
+            .contains(xr::SpaceLocationFlags::POSITION_VALID)
+            .then(|| glam::Vec3::new(l.pose.position.x, l.pose.position.y, l.pose.position.z))
+    };
+    let finger = |prox: J, inter: J, dist: J, tip: J| -> Option<f32> {
+        let (p, i, d, t) = (pos(prox)?, pos(inter)?, pos(dist)?, pos(tip)?);
+        let bones = p.distance(i) + i.distance(d) + d.distance(t);
+        if bones < 0.02 {
+            return None;
+        }
+        let ratio = p.distance(t) / bones; // 1.0 straight, ~0.4 fully curled
+        Some(((1.0 - ratio) / 0.55).clamp(0.0, 1.0))
+    };
+    let c = [
+        finger(J::MIDDLE_PROXIMAL, J::MIDDLE_INTERMEDIATE, J::MIDDLE_DISTAL, J::MIDDLE_TIP)?,
+        finger(J::RING_PROXIMAL, J::RING_INTERMEDIATE, J::RING_DISTAL, J::RING_TIP)?,
+        finger(J::LITTLE_PROXIMAL, J::LITTLE_INTERMEDIATE, J::LITTLE_DISTAL, J::LITTLE_TIP)?,
+    ];
+    Some((c[0] + c[1] + c[2]) / 3.0)
 }
 
 pub struct MultiClickHandler<const COUNT: usize> {
@@ -330,6 +368,7 @@ impl OpenXrInputSource {
             p.source.grab.set_threshold([(grab_on - 0.15).max(0.05), grab_on]);
         }
         wlx_common::grab_live::publish_start(grab_on);
+        GRAB_CURL_ON.store((grab_on + 0.1).to_bits(), std::sync::atomic::Ordering::Relaxed);
 
         if app.input_state.learn_mode {
             let mut pressed = None;
@@ -558,6 +597,8 @@ impl OpenXrPointer {
             .create_space(&xr.session, xr::Path::NULL, xr::Posef::IDENTITY)?;
 
         Ok(Self {
+            hand_tracker: None,
+            hand_tracker_failed: false,
             source,
             space,
             grip_space,
@@ -685,11 +726,38 @@ impl OpenXrPointer {
         Ok(())
     }
 
+    fn fist_curl(&mut self, idx: usize, xr: &XrState) -> Option<f32> {
+        xr.instance.exts().ext_hand_tracking.as_ref()?;
+        if self.hand_tracker.is_none() && !self.hand_tracker_failed {
+            let hand = if idx == 0 { xr::Hand::LEFT } else { xr::Hand::RIGHT };
+            match xr.session.create_hand_tracker(hand) {
+                Ok(t) => self.hand_tracker = Some(t),
+                Err(e) => {
+                    log::warn!("Hand tracker for grab (hand {idx}) not available: {e:?}");
+                    self.hand_tracker_failed = true;
+                }
+            }
+        }
+        let tracker = self.hand_tracker.as_ref()?;
+        let joints = xr
+            .stage
+            .locate_hand_joints(tracker, xr.predicted_display_time)
+            .ok()??;
+        fist_curl(&joints)
+    }
+
     fn pointer_load_actions(&mut self, pointer: &mut Pointer, xr: &XrState) -> anyhow::Result<()> {
         pointer.now.click = self.source.click.state(pointer.before.click, xr)?;
 
-        pointer.now.grab = self.source.grab.state(pointer.before.grab, xr)?;
+        // squeeze value (the slider's threshold) AND a closed fist: free finger movements near an
+        // object do not grab, only the whole hand closing does (like in VRChat)
+        let squeezed = self.source.grab.state(pointer.before.grab, xr)?;
+        let curl = self.fist_curl(pointer.idx, xr);
+        let curl_on = (xr_grab_curl_on()).clamp(0.3, 0.9);
+        let fist_ok = curl.is_none_or(|c| c >= if pointer.before.grab { curl_on - 0.2 } else { curl_on });
+        pointer.now.grab = squeezed && fist_ok;
         wlx_common::grab_live::publish(pointer.idx, self.source.grab.value(&xr.session), pointer.now.grab);
+        wlx_common::grab_live::publish_curl(pointer.idx, curl);
 
         let scroll = self
             .source
@@ -1124,5 +1192,35 @@ fn suggest_bindings(
         set_threshold_for!(hands, profile.click_modifier_right, modifier_right);
         set_threshold_for!(hands, profile.click_modifier_middle, modifier_middle);
         set_threshold_for!(hands, profile.move_mouse, move_mouse);
+    }
+}
+
+#[cfg(test)]
+mod fist_tests {
+    use super::*;
+
+    fn hand(curled: bool) -> xr::HandJointLocations {
+        let mut j: xr::HandJointLocations = unsafe { std::mem::zeroed() };
+        for l in j.iter_mut() {
+            l.location_flags = xr::SpaceLocationFlags::POSITION_VALID;
+        }
+        // each finger: 4 bones of 3 cm; straight along -z, or folded back on itself
+        for (i, tip) in [(12usize, 15usize), (17, 20), (22, 25)] {
+            let _ = tip;
+            for k in 0..4 {
+                let z = if curled && k >= 2 { -0.03 * (4 - k) as f32 + 0.0 } else { -0.03 * k as f32 };
+                let y = if curled && k >= 2 { 0.03 * (k - 1) as f32 } else { 0.0 };
+                j[i + k].pose.position = xr::Vector3f { x: 0.0, y, z };
+            }
+        }
+        j
+    }
+
+    #[test]
+    fn straight_fingers_are_open_and_folded_ones_are_a_fist() {
+        let open = fist_curl(&hand(false)).unwrap();
+        let fist = fist_curl(&hand(true)).unwrap();
+        assert!(open < 0.1, "open {open}");
+        assert!(fist > 0.5, "fist {fist}");
     }
 }

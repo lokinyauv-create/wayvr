@@ -59,6 +59,12 @@ pub(super) fn init_xr() -> Result<(xr::Instance, xr::SystemId), anyhow::Error> {
     } else {
         log::warn!("Missing EXT_hp_mixed_reality_controller extension.");
     }
+    if available_extensions.ext_hand_tracking {
+        // the controller's skeleton (Monado steamvr_lh emulates it): finger curl tells a real fist
+        enabled_extensions.ext_hand_tracking = true;
+    } else {
+        log::warn!("Missing XR_EXT_hand_tracking extension: grab uses the squeeze value only.");
+    }
     if available_extensions.ext_hand_interaction {
         enabled_extensions.ext_hand_interaction = true;
     } else {
