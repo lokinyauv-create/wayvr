@@ -350,6 +350,8 @@ pub struct Pointer {
     pub now: PointerState,
     pub before: PointerState,
     pub last_click: Instant,
+    /// when this hand last pressed on an overlay (for the double-click buzz)
+    pub last_press_pulse: Option<Instant>,
     pub pending_haptics: Option<Haptics>,
     pub(super) interaction: InteractionState,
     pub tracked: bool,
@@ -366,6 +368,7 @@ impl Pointer {
             now: PointerState::default(),
             before: PointerState::default(),
             last_click: Instant::now(),
+            last_press_pulse: None,
             pending_haptics: None,
             interaction: InteractionState::default(),
             tracked: false,
@@ -411,6 +414,59 @@ pub struct PointerHit {
     pub mode: PointerMode,
     pub primary: bool,
     pub uv: Vec2,
+}
+
+/// Kinds of controller buzz we trigger on purpose (idea: XSOverlay Tweak's haptics; own code).
+/// Hovering a key / widget already buzzes weakly from the panels themselves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pulse {
+    /// a keyboard key was pressed
+    Key,
+    /// a click on an overlay
+    Click,
+    /// second click within a third of a second
+    DoubleClick,
+    /// a sticky key (Shift / Ctrl / Win) latched or locked
+    Sticky,
+    /// an overlay was shown or hidden
+    Toggle,
+}
+
+impl Pulse {
+    const fn haptics(self) -> Haptics {
+        match self {
+            Self::Key => Haptics { intensity: 0.55, duration: 0.03, frequency: 0.0 },
+            Self::Click => Haptics { intensity: 0.4, duration: 0.025, frequency: 0.0 },
+            Self::DoubleClick => Haptics { intensity: 0.7, duration: 0.07, frequency: 0.0 },
+            Self::Sticky => Haptics { intensity: 0.8, duration: 0.09, frequency: 0.0 },
+            Self::Toggle => Haptics { intensity: 0.5, duration: 0.06, frequency: 0.0 },
+        }
+    }
+}
+
+/// Buzzes one hand (index 0 left, 1 right); the settings scale or switch it off in `interact`
+pub fn pulse(app: &mut AppState, hand: usize, kind: Pulse) {
+    if let Some(p) = app.input_state.pointers.get_mut(hand) {
+        p.pending_haptics = Some(kind.haptics());
+    }
+}
+
+/// Buzzes the hand that clicked last (for things that have no hand of their own, e.g. a toggled overlay)
+pub fn pulse_last_hand(app: &mut AppState, kind: Pulse) {
+    let hand = usize::from(app.input_state.pointers[1].last_click > app.input_state.pointers[0].last_click);
+    pulse(app, hand, kind);
+}
+
+/// The strength / on-off setting applied to every buzz that leaves for the controllers
+fn scale_haptics(app: &AppState, h: Option<Haptics>) -> Option<Haptics> {
+    let cfg = &app.session.config;
+    if !cfg.haptics_enabled {
+        return None;
+    }
+    h.map(|h| Haptics {
+        intensity: (h.intensity * cfg.haptics_strength.clamp(0.1, 1.0)).clamp(0.0, 1.0),
+        ..h
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -524,7 +580,7 @@ where
         );
     }
 
-    [hits[0].1, hits[1].1]
+    [scale_haptics(app, hits[0].1), scale_haptics(app, hits[1].1)]
 }
 
 fn interact_hand<O>(
@@ -650,6 +706,14 @@ where
     // click / release
     let pointer = &mut app.input_state.pointers[hit.pointer];
     if pointer.now.click && !pointer.before.click {
+        // keys buzz on their own (stronger), everything else gets a click / double-click buzz
+        let double = pointer
+            .last_press_pulse
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(330));
+        pointer.last_press_pulse = Some(Instant::now());
+        if hovered.config.category != OverlayCategory::Keyboard {
+            pointer.pending_haptics = Some(if double { Pulse::DoubleClick } else { Pulse::Click }.haptics());
+        }
         pointer.interaction.clicked_id = Some(hit.overlay);
         if hovered.config.category == OverlayCategory::Keyboard {
             pointer.interaction.kbd_block_activated = true;

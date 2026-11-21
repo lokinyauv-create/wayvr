@@ -256,6 +256,7 @@ where
                     return Ok(());
                 };
 
+                crate::backend::input::pulse_last_hand(app, crate::backend::input::Pulse::Toggle);
                 let o = &mut self.overlays[id];
 
                 match mode {

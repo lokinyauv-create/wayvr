@@ -572,6 +572,14 @@ pub struct GeneralConfig {
 	#[serde(default = "def_grab_force")]
 	pub grab_force: f32,
 
+	/// controller vibration on hover / key press / grab / click (idea from XSOverlay Tweak)
+	#[serde(default = "def_true")]
+	pub haptics_enabled: bool,
+
+	/// strength of that vibration, 0.1 ... 1.0
+	#[serde(default = "def_one")]
+	pub haptics_strength: f32,
+
 	#[serde(default = "def_true")]
 	pub wvr_mouse_acceleration: bool,
 

@@ -1117,6 +1117,15 @@ fn handle_press(
     keyboard: &mut KeyboardState,
     button: MouseButtonEvent,
 ) {
+    if let Some(hand) = button.device.to_index() {
+        // a key press buzzes harder than hovering it; latching a modifier buzzes longest
+        let sticky = matches!(key.button_state, KeyButtonData::Modifier { .. });
+        crate::backend::input::pulse(
+            app,
+            hand,
+            if sticky { crate::backend::input::Pulse::Sticky } else { crate::backend::input::Pulse::Key },
+        );
+    }
     match &key.button_state {
         KeyButtonData::Key { vk, pressed } if !keyboard.chat_mode && keyboard.voice_text.is_some() => {
             compose_key(app, key, keyboard, *vk, button);

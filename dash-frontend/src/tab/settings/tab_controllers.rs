@@ -15,7 +15,7 @@ use wlx_common::controller_models::{self as models, ModelEntry, Selection};
 
 use crate::tab::settings::{
 	SettingType,
-	macros::{MacroParams, options_category_text, options_slider_f32},
+	macros::{MacroParams, options_category_text, options_checkbox, options_slider_f32},
 };
 
 #[derive(Clone)]
@@ -60,6 +60,8 @@ impl State {
 		// how hard the grip has to be squeezed to grab an overlay (applies at once)
 		options_slider_f32(mp, c, SettingType::GrabSensitivity, 0.15, 0.95, 0.05)?;
 		options_slider_f32(mp, c, SettingType::GrabForce, 0.03, 0.4, 0.01)?;
+		options_checkbox(mp, c, SettingType::HapticsEnabled)?;
+		options_slider_f32(mp, c, SettingType::HapticsStrength, 0.1, 1.0, 0.1)?;
 		// live squeeze of both hands: shows at which squeeze the grab starts (and lights up when it does)
 		let mut grab_labels = [WidgetID::default(); 2];
 		for (i, id) in grab_labels.iter_mut().enumerate() {

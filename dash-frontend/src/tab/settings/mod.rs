@@ -260,6 +260,8 @@ pub(crate) enum SettingType {
 	DefaultOverlayScale,
 	GrabForce,
 	GrabSensitivity,
+	HapticsEnabled,
+	HapticsStrength,
 	HideGrabHelp,
 	Language,
 	OpaqueBackground,
@@ -272,6 +274,7 @@ impl SettingType {
 	pub fn mut_bool(self, config: &mut GeneralConfig) -> &mut bool {
 		match self {
 			Self::Clock12h => &mut config.clock_12h,
+			Self::HapticsEnabled => &mut config.haptics_enabled,
 			Self::HideGrabHelp => &mut config.hide_grab_help,
 			Self::OpaqueBackground => &mut config.opaque_background,
 			_ => panic!("Requested bool for non-bool SettingType"),
@@ -285,6 +288,7 @@ impl SettingType {
 			Self::DefaultOverlayScale => &mut config.default_overlay_scale,
 			Self::GrabForce => &mut config.grab_force,
 			Self::GrabSensitivity => &mut config.grab_sensitivity,
+			Self::HapticsStrength => &mut config.haptics_strength,
 			Self::UiAnimationSpeed => &mut config.ui_animation_speed,
 			Self::UiGradientIntensity => &mut config.ui_gradient_intensity,
 			Self::UiRoundMultiplier => &mut config.ui_round_multiplier,
@@ -339,6 +343,8 @@ impl SettingType {
 			Self::DefaultOverlayScale => Ok("APP_SETTINGS.DEFAULT_OVERLAY_SCALE"),
 			Self::GrabForce => Err("Сила стиску для захоплення (дотик без тиску не бере): м'яко 0.03 … сильно 0.4"),
 			Self::GrabSensitivity => Err("Чутливість захоплення: легко 0.15 … міцно 0.95 (як у VRChat 0.70)"),
+			Self::HapticsEnabled => Err("Вібрація контролера (наведення, клавіші, захоплення, клік)"),
+			Self::HapticsStrength => Err("Сила вібрації: ледь 0.1 … на повну 1.0"),
 			Self::HideGrabHelp => Ok("APP_SETTINGS.HIDE_GRAB_HELP"),
 			Self::Language => Ok("APP_SETTINGS.LANGUAGE"),
 			Self::OpaqueBackground => Ok("APP_SETTINGS.OPAQUE_BACKGROUND"),
