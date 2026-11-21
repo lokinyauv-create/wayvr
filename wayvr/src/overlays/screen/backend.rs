@@ -316,6 +316,9 @@ impl OverlayBackend for ScreenBackend {
         HoverResult::consume()
     }
     fn on_pointer(&mut self, app: &mut AppState, hit: &PointerHit, pressed: bool) {
+        if pressed {
+            crate::overlays::keyboard::request_chat_off();
+        }
         let mut btn = match hit.mode {
             PointerMode::Right => MOUSE_RIGHT,
             PointerMode::Middle => MOUSE_MIDDLE,
@@ -347,6 +350,7 @@ impl OverlayBackend for ScreenBackend {
     }
 
     fn on_scroll(&mut self, app: &mut AppState, _hit: &PointerHit, mut delta: WheelDelta) {
+        crate::overlays::keyboard::request_chat_off();
         // convert to v120 value; maximum deflect scrolls at half speed
         delta.x *= 60.0;
         delta.y *= 60.0;

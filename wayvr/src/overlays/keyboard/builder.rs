@@ -330,13 +330,13 @@ pub(super) fn create_keyboard_panel(
                             let k = key_state.clone();
                             move |common, _data, _app, state| {
                                 let shown = if !state.chat_mode {
-                                    "Натисни «Чат VRChat», щоб писати в чат гри".to_string()
+                                    "Пишу в: СИСТЕМУ (у вікно з фокусом)   ·   «Чат VRChat» — писати в гру".to_string()
                                 } else if state.chat_text.is_empty() {
-                                    "Пиши… (Enter — надіслати)".to_string()
+                                    "Пишу в: VRChat — Enter надсилає".to_string()
                                 } else {
                                     let n = state.chat_text.chars().count();
-                                    let tail: String = state.chat_text.chars().skip(n.saturating_sub(70)).collect();
-                                    format!("{}{tail}▏  {n}/144", if n > 70 { "…" } else { "" })
+                                    let tail: String = state.chat_text.chars().skip(n.saturating_sub(60)).collect();
+                                    format!("VRChat: {}{tail}▏  {n}/144", if n > 60 { "…" } else { "" })
                                 };
                                 if *k.shown_text.borrow() != shown
                                     && let Some(child) = k.labels.first()

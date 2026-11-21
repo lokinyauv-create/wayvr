@@ -73,6 +73,9 @@ impl OverlayBackend for MirrorBackend {
         }
     }
     fn on_pointer(&mut self, app: &mut AppState, hit: &PointerHit, pressed: bool) {
+        if pressed {
+            crate::overlays::keyboard::request_chat_off();
+        }
         if self.1 {
             self.0.on_pointer(app, hit, pressed);
         }

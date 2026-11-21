@@ -48,6 +48,14 @@ use wlx_common::{
 pub mod builder;
 mod layout;
 
+/// Set when the user works with a monitor / mirror: VRChat chat mode then switches off
+/// and the typing goes to the system again
+static CHAT_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn request_chat_off() {
+    CHAT_OFF.store(true, Ordering::Relaxed);
+}
+
 pub const KEYBOARD_NAME: &str = "kbd";
 const AUTO_RELEASE_MODS: [KeyModifier; 5] = [SHIFT, CTRL, ALT, SUPER, ALTGR];
 const SYSTEM_LAYOUT_ALIASES: [&str; 5] = ["mozc", "pinyin", "hangul", "sayura", "unikey"];
@@ -319,6 +327,16 @@ impl OverlayBackend for KeyboardBackend {
         self.panel().init(app)
     }
     fn should_render(&mut self, app: &mut AppState) -> anyhow::Result<ShouldRender> {
+        if CHAT_OFF.swap(false, Ordering::Relaxed) && self.panel().state.chat_mode {
+            self.panel().state.chat_mode = false;
+            if !self.panel().state.chat_text.is_empty() {
+                chat_typing(app, false);
+            }
+            self.panel().push_event(
+                app,
+                &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+            );
+        }
         while KEYMAP_CHANGE.swap(false, Ordering::Relaxed) {
             if self
                 .auto_switch_keymap(app)
