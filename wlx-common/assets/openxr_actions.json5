@@ -149,8 +149,11 @@
       right: "/user/hand/right/input/trackpad/force",
     },
     grab: {
-      left: "/user/hand/left/input/squeeze/force",
-      right: "/user/hand/right/input/squeeze/force"
+      // light squeeze (value, not force): grabs at 30 %, lets go below 15 % - like in VRChat
+      left: "/user/hand/left/input/squeeze/value",
+      right: "/user/hand/right/input/squeeze/value",
+      threshold_left: [0.15, 0.3],
+      threshold_right: [0.15, 0.3]
     },
     scroll: {
       left: "/user/hand/left/input/thumbstick/y",
