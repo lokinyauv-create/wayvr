@@ -8,7 +8,7 @@ use crate::{
     subsystem::input::InputFocus,
     windowing::{
         backend::{FrameMeta, OverlayBackend, RenderResources, ShouldRender},
-        snap_upright,
+        snap_upright, yaw_frame,
     },
 };
 
@@ -156,7 +156,7 @@ impl OverlayWindowConfig {
         let scale = scalar_scale(&cur_transform);
 
         let (target_transform, lerp) = match state.positioning {
-            Positioning::FollowHead { lerp } => (app.input_state.hmd * cur_transform, lerp),
+            Positioning::FollowHead { lerp } => (yaw_frame(app.input_state.hmd) * cur_transform, lerp),
             Positioning::FollowHand { hand, lerp } => (
                 app.input_state.pointers[hand as usize].pose * cur_transform,
                 lerp,
@@ -229,13 +229,12 @@ impl OverlayWindowConfig {
         // Floating is placed relative to the *upright* head (turn only, no tilt): the same frame
         // `save_transform` stores offsets in. A tilted head used to tilt the whole layout.
         let parent_transform = match state.positioning {
-            Positioning::Floating => snap_upright(app.input_state.hmd, Vec3A::Y),
-            Positioning::FollowHead { .. } => app.input_state.hmd,
+            Positioning::Floating | Positioning::FollowHead { .. } => yaw_frame(app.input_state.hmd),
             Positioning::FollowHand { hand, .. } => app.input_state.pointers[hand as usize].pose,
             Positioning::Anchored => app.anchor,
             Positioning::Static => {
                 if hard_reset {
-                    app.input_state.hmd
+                    yaw_frame(app.input_state.hmd)
                 } else {
                     Affine3A::IDENTITY
                 }
@@ -265,10 +264,8 @@ pub fn realign(transform: &mut Affine3A, hmd: &Affine3A, scale: f32, snap_angle:
     let to_hmd = hmd.translation - transform.translation;
     let up_dir: Vec3A;
 
-    if hmd.x_axis.dot(Vec3A::Y).abs() > 0.2 {
-        // Snap upright
-        up_dir = hmd.y_axis;
-    } else {
+    {
+        // (the head's roll is never used: overlays stay upright however the head is tilted)
         let dot = to_hmd.normalize().dot(hmd.z_axis);
         let z_dist = to_hmd.length();
         let y_dist = (transform.translation.y - hmd.translation.y).abs();
@@ -320,8 +317,7 @@ pub fn scalar_scale(a: &Affine3A) -> f32 {
 
 pub fn save_transform(state: &mut OverlayWindowState, app: &mut AppState) {
     let parent_transform = match state.positioning {
-        Positioning::Floating => snap_upright(app.input_state.hmd, Vec3A::Y),
-        Positioning::FollowHead { .. } => app.input_state.hmd,
+        Positioning::Floating | Positioning::FollowHead { .. } => yaw_frame(app.input_state.hmd),
         Positioning::FollowHand { hand, .. } => app.input_state.pointers[hand as usize].pose,
         Positioning::Anchored => snap_upright(app.anchor, Vec3A::Y),
         Positioning::Static => Affine3A::IDENTITY,

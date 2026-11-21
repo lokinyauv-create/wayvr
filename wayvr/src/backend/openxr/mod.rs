@@ -58,6 +58,26 @@ struct XrState {
     view: Arc<xr::Space>,
 }
 
+/// True when a client other than wayvr (a game / app, not an overlay) has an active session
+fn foreign_client_running(monado: &mut libmonado::Monado) -> bool {
+    use libmonado::{ClientLogic, ClientState};
+    let Ok(clients) = monado.clients() else {
+        return false;
+    };
+    for mut c in clients {
+        let (Ok(name), Ok(state)) = (c.name(), c.state()) else {
+            continue;
+        };
+        if name == "wayvr" || state.contains(ClientState::ClientSessionOverlay) {
+            continue;
+        }
+        if state.contains(ClientState::ClientSessionActive) || state.contains(ClientState::ClientSessionVisible) {
+            return true;
+        }
+    }
+    false
+}
+
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
     let (xr_instance, system) = match helpers::init_xr() {
@@ -118,6 +138,8 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
     app.late_init();
 
     let mut hmd_placed = false;
+    let mut hmd_steady = 0u32;
+    let mut hmd_last: Option<glam::Vec3A> = None;
     let mut playspace_mover = playspace::PlayspaceMover::new();
 
     let mut blocker = app
@@ -303,9 +325,20 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             blocker.update(&mut app);
         }
 
-        if !hmd_placed && app.input_state.hmd.translation.y > 0.3 {
-            hmd_placed = true;
-            overlays.place_for_hmd(&mut app);
+        // the first placement waits until the head pose is real and steady (about half a second):
+        // right after start Monado may still report a zero or jumping pose
+        if !hmd_placed {
+            let hmd = app.input_state.hmd;
+            let sane = hmd.translation.is_finite()
+                && hmd.translation.y > 0.3
+                && (hmd.matrix3.determinant() - 1.0).abs() < 0.05
+                && hmd_last.is_none_or(|p: glam::Vec3A| p.distance(hmd.translation) < 0.05);
+            hmd_last = Some(hmd.translation);
+            hmd_steady = if sane { hmd_steady + 1 } else { 0 };
+            if hmd_steady >= 45 {
+                hmd_placed = true;
+                overlays.place_for_hmd(&mut app);
+            }
         }
 
         if app
@@ -364,11 +397,25 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         if (app.input_state.ipd - ipd).abs() > 0.05 {
             log::info!("IPD changed: {} -> {}", app.input_state.ipd, ipd);
             app.input_state.ipd = ipd;
+            // one window while the knob is turned: only the first change fades in
+            static LAST_IPD_TOAST: std::sync::Mutex<Option<std::time::Instant>> =
+                std::sync::Mutex::new(None);
+            let visible = LAST_IPD_TOAST
+                .lock()
+                .ok()
+                .and_then(|mut l| {
+                    let v = l.is_some_and(|t| t.elapsed().as_secs_f32() < 1.2);
+                    *l = Some(std::time::Instant::now());
+                    Some(v)
+                })
+                .unwrap_or(false);
             Toast::new(
                 ToastTopic::IpdChange,
                 Some(Translation::from_raw_text("IPD")),
                 Translation::from_raw_text_string(format!("{ipd:.1} mm")),
             )
+            .with_timeout(1.5)
+            .with_entry(!visible)
             .submit(&mut app);
         }
 

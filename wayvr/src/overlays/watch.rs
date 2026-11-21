@@ -74,13 +74,6 @@ fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'static str,
             "Редагувати",
             "Режим редагування вікон",
         ),
-        "fix_floor" => (
-            "btn_fix_floor",
-            "::PlayspaceFixFloor",
-            "@/watch/fix-floor.svg",
-            "Підлога",
-            "Поклади контролер на підлогу і натисни: підлога стане на місце",
-        ),
         "whisper" => (
             "btn_whisper",
             "::OverlayToggle whisper",

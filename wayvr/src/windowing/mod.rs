@@ -31,6 +31,24 @@ pub const Z_ORDER_ANCHOR: u32 = 67;
 pub const Z_ORDER_DEFAULT: u32 = 0;
 pub const Z_ORDER_DASHBOARD: u32 = Z_ORDER_DEFAULT;
 
+/// The frame of the head with only its turn (yaw) and position (height) kept: no pitch, no roll.
+/// World-fixed overlays are placed in this frame, so tilting the head never moves them.
+pub fn yaw_frame(hmd: Affine3A) -> Affine3A {
+    let fwd = -hmd.z_axis; // where the head looks
+    let mut h = Vec3A::new(fwd.x, 0.0, fwd.z);
+    if h.length() < 0.2 {
+        // looking (almost) straight up or down: the top of the head points the way she faces
+        let up = if fwd.y < 0.0 { hmd.y_axis } else { -hmd.y_axis };
+        h = Vec3A::new(up.x, 0.0, up.z);
+    }
+    if h.length() < 1e-4 {
+        h = Vec3A::NEG_Z;
+    }
+    let z = -h.normalize();
+    let x = Vec3A::Y.cross(z).normalize();
+    Affine3A::from_cols(x, Vec3A::Y, z, hmd.translation)
+}
+
 pub fn snap_upright(transform: Affine3A, up_dir: Vec3A) -> Affine3A {
     if transform.x_axis.dot(up_dir).abs() < 0.2 {
         let scale = scalar_scale(&transform);
@@ -58,4 +76,54 @@ pub fn overlay_scale_from_extent(size: [u32; 2]) -> (f32, f32) {
     let h = size[1].max(1) as f32;
 
     ((w * h).sqrt() / RELATIVE_SIZE, w / 1920.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{Mat3A, Quat};
+
+    fn head(yaw: f32, pitch: f32, roll: f32) -> Affine3A {
+        let q = Quat::from_rotation_y(yaw.to_radians())
+            * Quat::from_rotation_x(pitch.to_radians())
+            * Quat::from_rotation_z(roll.to_radians());
+        Affine3A::from_rotation_translation(q, glam::Vec3::new(1.0, 1.6, 2.0))
+    }
+
+    fn close(a: &Affine3A, b: &Affine3A) -> bool {
+        a.abs_diff_eq(*b, 1e-4)
+    }
+
+    /// Where a world-fixed overlay lands (e.g. a monitor 1.4 m ahead, a keyboard below)
+    fn placed(hmd: Affine3A) -> [Affine3A; 2] {
+        let screen = Affine3A::from_translation(glam::Vec3::new(0.0, 0.0, -1.4));
+        let kbd = Affine3A::from_rotation_translation(
+            Quat::from_rotation_x(-35f32.to_radians()),
+            glam::Vec3::new(0.0, -0.5, -0.55),
+        );
+        [yaw_frame(hmd) * screen, yaw_frame(hmd) * kbd]
+    }
+
+    #[test]
+    fn tilting_the_head_does_not_move_overlays() {
+        for yaw in [0.0, 40.0, -135.0, 170.0] {
+            let base = placed(head(yaw, 0.0, 0.0));
+            for (pitch, roll) in [(0.0, 30.0), (0.0, -30.0), (25.0, 0.0), (-40.0, 30.0), (20.0, 45.0)] {
+                let tilted = placed(head(yaw, pitch, roll));
+                assert!(close(&base[0], &tilted[0]), "screen differs: yaw {yaw} pitch {pitch} roll {roll}");
+                assert!(close(&base[1], &tilted[1]), "keyboard differs: yaw {yaw} pitch {pitch} roll {roll}");
+            }
+        }
+    }
+
+    #[test]
+    fn frame_is_upright_and_faces_the_way_she_looks() {
+        let f = yaw_frame(head(40.0, 30.0, 30.0));
+        assert!(f.y_axis.abs_diff_eq(Vec3A::Y, 1e-5));
+        let want = Mat3A::from_rotation_y(40f32.to_radians()) * Vec3A::NEG_Z;
+        assert!((-f.z_axis).abs_diff_eq(want, 1e-4));
+        // looking straight down with a roll still gives a valid frame
+        let down = yaw_frame(head(40.0, -90.0, 30.0));
+        assert!(down.is_finite() && down.y_axis.abs_diff_eq(Vec3A::Y, 1e-5));
+    }
 }

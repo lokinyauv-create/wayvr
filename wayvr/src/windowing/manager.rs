@@ -37,7 +37,7 @@ use crate::{
         OverlayID, OverlaySelector,
         backend::{OverlayEventData, OverlayMeta},
         set::OverlayWindowSet,
-        snap_upright,
+        yaw_frame,
         magnet::{self, ScreenMagnet},
         window::{
             OverlayCategory, OverlayWindowData, save_transform, scalar_scale,
@@ -1183,7 +1183,7 @@ impl<T> OverlayWindowManager<T> {
     /// Place it again around the real head.
     pub fn place_for_hmd(&mut self, app: &mut AppState) {
         if self.current_set.is_some() {
-            let hmd = snap_upright(app.input_state.hmd, Vec3A::Y);
+            let hmd = yaw_frame(app.input_state.hmd);
             app.anchor = hmd * self.anchor_local;
         }
         for o in self.overlays.values_mut() {
@@ -1201,7 +1201,7 @@ impl<T> OverlayWindowManager<T> {
 
     pub fn show_hide(&mut self, app: &mut AppState) {
         if self.current_set.is_none() {
-            let hmd = snap_upright(app.input_state.hmd, Vec3A::Y);
+            let hmd = yaw_frame(app.input_state.hmd);
             app.anchor = hmd * self.anchor_local;
 
             self.switch_to_set(app, Some(self.restore_set), false);
@@ -1339,9 +1339,8 @@ impl<T> OverlayWindowManager<T> {
     /// Hidden screens and a hidden keyboard are moved too but stay hidden:
     /// they show up at the new place when they are turned on.
     fn reset_layout(&mut self, app: &mut AppState) -> anyhow::Result<()> {
-        let hmd = app.input_state.hmd;
-        let (_, rot, _) = hmd.to_scale_rotation_translation();
-        let gaze = Affine3A::from_rotation_translation(rot, hmd.translation.into());
+        // where she looks: her turn and height only (the tilt of her head does not matter)
+        let gaze = yaw_frame(app.input_state.hmd);
 
         let mut shown: Vec<(OverlayID, Arc<str>)> = Vec::new();
         let mut hidden: Vec<(OverlayID, Arc<str>)> = Vec::new();
