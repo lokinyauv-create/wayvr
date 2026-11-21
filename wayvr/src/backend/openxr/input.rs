@@ -117,6 +117,23 @@ impl<const COUNT: usize> MultiClickHandler<COUNT> {
             held_inactive: false,
         })
     }
+    /// raw 0..1 of the bound float action (1.0 while a bool binding is pressed)
+    fn value<G>(&self, session: &xr::Session<G>) -> f32 {
+        let mut best = 0.0f32;
+        if let Ok(s) = self.action_f32.state(session, xr::Path::NULL)
+            && s.is_active
+        {
+            best = s.current_state;
+        }
+        if let Ok(s) = self.action_bool.state(session, xr::Path::NULL)
+            && s.is_active
+            && s.current_state
+        {
+            best = 1.0;
+        }
+        best
+    }
+
     fn check<G>(&mut self, session: &xr::Session<G>, threshold: f32) -> anyhow::Result<bool> {
         let res = self.action_bool.state(session, xr::Path::NULL)?;
         let mut state = res.is_active && res.current_state;
@@ -185,6 +202,14 @@ impl CustomClickAction {
             triple,
             threshold: DEFAULT_BUTTON_THRESHOLDS,
         })
+    }
+
+    /// the raw squeeze (0..1) of the bound float action, or 1.0 while a bool binding is pressed
+    pub fn value<G>(&self, session: &xr::Session<G>) -> f32 {
+        self.single
+            .value(session)
+            .max(self.double.value(session))
+            .max(self.triple.value(session))
     }
 
     pub const fn set_threshold(&mut self, threshold: [f32; 2]) {
@@ -304,6 +329,7 @@ impl OpenXrInputSource {
         for p in &mut self.pointers {
             p.source.grab.set_threshold([(grab_on - 0.15).max(0.05), grab_on]);
         }
+        wlx_common::grab_live::publish_start(grab_on);
 
         if app.input_state.learn_mode {
             let mut pressed = None;
@@ -663,6 +689,7 @@ impl OpenXrPointer {
         pointer.now.click = self.source.click.state(pointer.before.click, xr)?;
 
         pointer.now.grab = self.source.grab.state(pointer.before.grab, xr)?;
+        wlx_common::grab_live::publish(pointer.idx, self.source.grab.value(&xr.session), pointer.now.grab);
 
         let scroll = self
             .source

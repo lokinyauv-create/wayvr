@@ -30,6 +30,26 @@ pub struct State {
 	root_id: WidgetID,
 	selection: Selection,
 	entries: Vec<ModelEntry>,
+	grab_labels: [WidgetID; 2],
+	grab_shown: [String; 2],
+}
+
+/// "Ліва  ████░░│░░░  0.42  ● ТРИМАЄ": the bar is the squeeze, `│` the level where a grab starts
+fn grab_text(hand: usize) -> String {
+	const N: usize = 24;
+	let (v, held) = wlx_common::grab_live::get(hand);
+	let start = wlx_common::grab_live::start();
+	let filled = (v.clamp(0.0, 1.0) * N as f32).round() as usize;
+	let mark = (start.clamp(0.0, 1.0) * N as f32).round() as usize;
+	let bar: String = (0..N)
+		.map(|i| if i == mark { '│' } else if i < filled { '█' } else { '░' })
+		.collect();
+	format!(
+		"{}  {bar}  {:.2}  {}",
+		if hand == 0 { "Ліва " } else { "Права" },
+		v,
+		if held { "● ТРИМАЄ" } else { "" }
+	)
 }
 
 impl State {
@@ -37,6 +57,18 @@ impl State {
 		let c = options_category_text(mp, id_parent, "Контролери", "@/dashboard/vr.svg")?;
 		// how hard the grip has to be squeezed to grab an overlay (applies at once)
 		options_slider_f32(mp, c, SettingType::GrabSensitivity, 0.15, 0.8, 0.05)?;
+		// live squeeze of both hands: shows at which squeeze the grab starts (and lights up when it does)
+		let mut grab_labels = [WidgetID::default(); 2];
+		for (i, id) in grab_labels.iter_mut().enumerate() {
+			let label = wgui::widget::label::WidgetLabel::create(
+				&mut mp.layout.state,
+				wgui::widget::label::WidgetLabelParams {
+					content: wgui::i18n::Translation::from_raw_text(&grab_text(i)),
+					..Default::default()
+				},
+			);
+			*id = mp.layout.add_child(c, label, Default::default())?.0.id;
+		}
 		let root_id = {
 			let (pair, _) = mp.layout.add_child(
 				c,
@@ -53,7 +85,7 @@ impl State {
 		let selection = models::load_selection();
 		let entries = models::list_models();
 		fill(mp.layout, mp.parser_state, mp.doc_params, root_id, &tasks, &selection, &entries)?;
-		Ok(State { tasks, root_id, selection, entries })
+		Ok(State { tasks, root_id, selection, entries, grab_labels, grab_shown: Default::default() })
 	}
 
 	pub fn update(
@@ -62,6 +94,24 @@ impl State {
 		parser_state: &mut ParserState,
 		doc_params: &ParseDocumentParams,
 	) -> anyhow::Result<()> {
+		// live squeeze bars
+		for i in 0..2 {
+			let text = grab_text(i);
+			if self.grab_shown[i] != text {
+				let held = wlx_common::grab_live::get(i).1;
+				let mut common = layout.common();
+				if let Ok(mut label) = common.state.widgets.cast_as::<wgui::widget::label::WidgetLabel>(self.grab_labels[i]) {
+					label.set_text(&mut common, wgui::i18n::Translation::from_raw_text(&text));
+					let color = if held {
+						wgui::drawing::Color::new(0.2, 1.0, 0.3, 1.0)
+					} else {
+						wgui::drawing::Color::new(0.85, 0.85, 0.9, 1.0)
+					};
+					label.set_color(&mut common, wgui::color::WguiColor::Raw(color), true);
+				}
+				self.grab_shown[i] = text;
+			}
+		}
 		let mut changed = false;
 		for task in self.tasks.drain() {
 			match task {
