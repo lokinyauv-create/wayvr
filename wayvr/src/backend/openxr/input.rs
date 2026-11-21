@@ -299,6 +299,12 @@ impl OpenXrInputSource {
     pub fn update(&mut self, xr: &XrState, app: &mut AppState) -> anyhow::Result<()> {
         xr.session.sync_actions(&[(&self.action_set).into()])?;
 
+        // grab sensitivity from the settings: starts at the chosen squeeze, lets go 0.15 below it
+        let grab_on = app.session.config.grab_sensitivity.clamp(0.15, 0.9);
+        for p in &mut self.pointers {
+            p.source.grab.set_threshold([(grab_on - 0.15).max(0.05), grab_on]);
+        }
+
         if app.input_state.learn_mode {
             let mut pressed = None;
             for l in &self.learn {

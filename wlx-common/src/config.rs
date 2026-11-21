@@ -259,6 +259,10 @@ const fn def_true() -> bool {
 	true
 }
 
+const fn def_grab_sensitivity() -> f32 {
+	0.5
+}
+
 const fn def_one() -> f32 {
 	1.0
 }
@@ -555,6 +559,10 @@ pub struct GeneralConfig {
 
 	#[serde(default)]
 	pub snap_angle_deg: f32,
+
+	/// squeeze value at which a grab starts (it lets go 0.15 lower): light 0.15 ... firm 0.8
+	#[serde(default = "def_grab_sensitivity")]
+	pub grab_sensitivity: f32,
 
 	#[serde(default = "def_true")]
 	pub wvr_mouse_acceleration: bool,

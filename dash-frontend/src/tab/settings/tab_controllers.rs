@@ -13,7 +13,10 @@ use wgui::{
 };
 use wlx_common::controller_models::{self as models, ModelEntry, Selection};
 
-use crate::tab::settings::macros::{MacroParams, options_category_text};
+use crate::tab::settings::{
+	SettingType,
+	macros::{MacroParams, options_category_text, options_slider_f32},
+};
 
 #[derive(Clone)]
 enum Task {
@@ -32,6 +35,8 @@ pub struct State {
 impl State {
 	pub fn mount(mp: &mut MacroParams, id_parent: WidgetID) -> anyhow::Result<State> {
 		let c = options_category_text(mp, id_parent, "Контролери", "@/dashboard/vr.svg")?;
+		// how hard the grip has to be squeezed to grab an overlay (applies at once)
+		options_slider_f32(mp, c, SettingType::GrabSensitivity, 0.15, 0.8, 0.05)?;
 		let root_id = {
 			let (pair, _) = mp.layout.add_child(
 				c,
