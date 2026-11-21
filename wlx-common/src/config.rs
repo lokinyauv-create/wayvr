@@ -584,6 +584,10 @@ pub struct GeneralConfig {
 	#[serde(default)]
 	pub overlay_smoothing: f32,
 
+	/// power saving: overlays are redrawn only ~20 times a second while no pointer touches any of them
+	#[serde(default)]
+	pub eco_mode: bool,
+
 	/// strength of that vibration, 0.1 ... 1.0
 	#[serde(default = "def_one")]
 	pub haptics_strength: f32,

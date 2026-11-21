@@ -20,6 +20,8 @@ pub struct OpenXrOverlayData {
     pub(super) swapchain: Option<WlxSwapchain>,
     pub(super) init: bool,
     pub(super) cur_visible: bool,
+    /// eco mode: when this overlay last got a fresh frame
+    pub(super) last_eco_render: Option<std::time::Instant>,
     color_bias_khr: Option<Box<xr::sys::CompositionLayerColorScaleBiasKHR>>,
     layer_alpha_blend_fb: Option<Box<xr::sys::CompositionLayerAlphaBlendFB>>,
 }

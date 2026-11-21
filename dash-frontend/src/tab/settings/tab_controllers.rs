@@ -63,6 +63,7 @@ impl State {
 		options_checkbox(mp, c, SettingType::GrabAntiSlip)?;
 		options_slider_f32(mp, c, SettingType::OverlaySmoothing, 0.0, 0.9, 0.1)?;
 		options_checkbox(mp, c, SettingType::HapticsEnabled)?;
+		options_checkbox(mp, c, SettingType::EcoMode)?;
 		options_slider_f32(mp, c, SettingType::HapticsStrength, 0.1, 1.0, 0.1)?;
 		// live squeeze of both hands: shows at which squeeze the grab starts (and lights up when it does)
 		let mut grab_labels = [WidgetID::default(); 2];

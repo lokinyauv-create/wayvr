@@ -259,6 +259,7 @@ pub(crate) enum SettingType {
 	DefaultOpacity,
 	DefaultOverlayScale,
 	GrabForce,
+	EcoMode,
 	GrabAntiSlip,
 	GrabSensitivity,
 	HapticsEnabled,
@@ -276,6 +277,7 @@ impl SettingType {
 	pub fn mut_bool(self, config: &mut GeneralConfig) -> &mut bool {
 		match self {
 			Self::Clock12h => &mut config.clock_12h,
+			Self::EcoMode => &mut config.eco_mode,
 			Self::GrabAntiSlip => &mut config.grab_anti_slip,
 			Self::HapticsEnabled => &mut config.haptics_enabled,
 			Self::HideGrabHelp => &mut config.hide_grab_help,
@@ -347,6 +349,7 @@ impl SettingType {
 			Self::DefaultOverlayScale => Ok("APP_SETTINGS.DEFAULT_OVERLAY_SCALE"),
 			Self::GrabForce => Err("Сила стиску для захоплення (дотик без тиску не бере): м'яко 0.03 … сильно 0.4"),
 			Self::GrabSensitivity => Err("Чутливість захоплення: легко 0.15 … міцно 0.95 (як у VRChat 0.70)"),
+			Self::EcoMode => Err("Режим економії: рідше оновлювати вікна, поки ти ні на що не наводиш промінь"),
 			Self::GrabAntiSlip => Err("Не випускати вікно з руки при швидкому русі (захист від вислизання)"),
 			Self::OverlaySmoothing => Err("Згладжування вікон, що ходять за рукою чи шоломом: 0 вимкнено … 0.9 дуже м'яко"),
 			Self::HapticsEnabled => Err("Вібрація контролера (наведення, клавіші, захоплення, клік)"),

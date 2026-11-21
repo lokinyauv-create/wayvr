@@ -471,6 +471,11 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             skybox.render(&xr_state, &app, &mut futures)?;
         }
 
+        let pointing = app
+            .input_state
+            .pointers
+            .iter()
+            .any(|p| p.interaction.hovered_id.is_some() || p.interaction.grabbed.is_some());
         for o in overlays.values_mut() {
             o.data.cur_visible = false;
             if o.config
@@ -488,7 +493,17 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                 o.data.init = true;
             }
 
-            let should_render = matches!(o.should_render(&mut app)?, ShouldRender::Should);
+            // eco mode: while nothing is pointed at, redraw each overlay only ~20 times a second
+            let eco_skip = app.session.config.eco_mode
+                && !pointing
+                && o.data.swapchain.is_some()
+                && o.data
+                    .last_eco_render
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(50));
+            let should_render = !eco_skip && matches!(o.should_render(&mut app)?, ShouldRender::Should);
+            if should_render {
+                o.data.last_eco_render = Some(Instant::now());
+            }
             log::trace!("{}: should_render returned: {should_render}", o.config.name);
 
             if should_render {
