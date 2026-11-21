@@ -179,6 +179,7 @@ impl WvrWindowBackend {
             WPipelineCreateInfo::new(app.gfx.surface_format).use_blend(AttachmentBlend::alpha()),
         )?;
 
+        let title_for_close = name.clone();
         let on_custom_attrib: OnCustomAttribFunc =
             Box::new(move |layout, parser, attribs, _app| {
                 let Ok(button) = parser.fetch_component_from_widget_id_as::<ComponentButton>(
@@ -203,15 +204,18 @@ impl WvrWindowBackend {
                         let button = button.clone();
 
                         let callback: EventCallback<AppState, WindowHandle> = match command {
-                            "::DecorCloseWindow" => Box::new(move |_common, data, app, state| {
+                            "::DecorCloseWindow" => Box::new({ let title_for_close = title_for_close.clone(); move |_common, data, app, state| {
                                 if !test_button(data) || !test_duration(&button, app) {
                                     return Ok(EventResult::Pass);
                                 }
 
+                                if !crate::gui::close_confirm::press(app, &format!("{:?}", *state), &title_for_close) {
+                                    return Ok(EventResult::Consumed);
+                                }
                                 app.wvr_server.as_mut().unwrap().close_window(*state);
 
                                 Ok(EventResult::Consumed)
-                            }),
+                            } }),
                             _ => return,
                         };
 

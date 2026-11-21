@@ -489,6 +489,10 @@ fn make_edit_panel(app: &mut AppState) -> anyhow::Result<EditModeWrapPanel> {
                             return Ok(EventResult::Pass);
                         }
 
+                        let target = format!("{:?}", *state.id.borrow());
+                        if !crate::gui::close_confirm::press(app, &target, "вікно") {
+                            return Ok(EventResult::Consumed);
+                        }
                         app.tasks.enqueue(TaskType::Overlay(OverlayTask::Modify(
                             OverlaySelector::Id(*state.id.borrow()),
                             Box::new(move |_app, owc| {
