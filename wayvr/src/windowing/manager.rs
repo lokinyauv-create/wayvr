@@ -637,6 +637,23 @@ impl<T> OverlayWindowManager<T> {
             return;
         }
 
+        // One-time clean-up of old layouts: their offsets were stored in a tilted frame and many
+        // overlays were "Anchored" (followed the old anchor). Everything now opens in front of her
+        // and stays where it is put; her own moves are saved again from now on.
+        let marker = wlx_common::config_io::get_config_root().join("layout-placement-v2");
+        if !marker.exists() {
+            for s in &mut app.session.config.sets {
+                for o in s.overlays.values_mut().chain(s.hidden_overlays.values_mut()) {
+                    if matches!(o.positioning, Positioning::Anchored) {
+                        o.positioning = Positioning::Floating;
+                    }
+                    o.saved_transform = None;
+                }
+            }
+            let _ = std::fs::write(&marker, b"saved placements were reset once\n");
+            log::info!("Saved overlay placements reset (layout-placement-v2)");
+        }
+
         // only safe to load when current_set is None
         if self.current_set.is_some() {
             self.switch_to_set(app, None, false);

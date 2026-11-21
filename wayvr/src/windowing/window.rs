@@ -226,8 +226,11 @@ impl OverlayWindowConfig {
             .saved_transform
             .unwrap_or(self.default_state.transform);
 
+        // Floating is placed relative to the *upright* head (turn only, no tilt): the same frame
+        // `save_transform` stores offsets in. A tilted head used to tilt the whole layout.
         let parent_transform = match state.positioning {
-            Positioning::Floating | Positioning::FollowHead { .. } => app.input_state.hmd,
+            Positioning::Floating => snap_upright(app.input_state.hmd, Vec3A::Y),
+            Positioning::FollowHead { .. } => app.input_state.hmd,
             Positioning::FollowHand { hand, .. } => app.input_state.pointers[hand as usize].pose,
             Positioning::Anchored => app.anchor,
             Positioning::Static => {

@@ -158,14 +158,15 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         category: OverlayCategory::Keyboard,
         default_state: OverlayWindowState {
             grabbable: true,
-            positioning: Positioning::Anchored,
+            // in front of the hands: below the gaze line, at arm's length, tilted up to her
+            positioning: Positioning::Floating,
             interactable: true,
             curvature: none_if_0(app.session.config.default_curvature),
             alpha: app.session.config.default_opacity,
             transform: Affine3A::from_scale_rotation_translation(
                 Vec3::ONE * width,
-                Quat::from_rotation_x(-10f32.to_radians()),
-                vec3(0.0, -0.65, -0.5),
+                Quat::from_rotation_x(-35f32.to_radians()),
+                vec3(0.0, -0.5, -0.55),
             ),
             ..OverlayWindowState::default()
         },

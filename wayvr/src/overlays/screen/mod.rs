@@ -49,14 +49,15 @@ fn create_screen_from_backend(
         category: OverlayCategory::Screen,
         default_state: OverlayWindowState {
             grabbable: true,
-            positioning: session.config.default_positioning.into(),
+            // appears in front of the face (the way she looks when it is turned on) and then stays put
+            positioning: wlx_common::windowing::Positioning::Floating,
             curvature: none_if_0(session.config.default_curvature),
             alpha: session.config.default_opacity,
             interactable: true,
             transform: Affine3A::from_scale_rotation_translation(
                 Vec3::ONE * 1.5 * session.config.default_overlay_scale,
                 Quat::from_rotation_z(angle),
-                vec3(0.0, 0.0, -0.5),
+                vec3(0.0, 0.0, -1.4),
             ),
             ..OverlayWindowState::default()
         },
