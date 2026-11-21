@@ -10,7 +10,7 @@ use crate::{
     },
 };
 
-use super::KeyButtonData;
+use super::{ChatKind, KeyButtonData};
 
 static MACRO_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([A-Za-z0-9_-]+)(?: +(UP|DOWN))?$").unwrap()); // want panic
@@ -74,6 +74,20 @@ impl Layout {
         let mut case_pair: Option<(String, String)> = None;
         let button_state: KeyButtonData;
 
+        if let Some(kind) = match key.as_str() {
+            "VRCHAT_TOGGLE" => Some((ChatKind::Toggle, "Чат VRChat")),
+            "VRCHAT_TEXT" => Some((ChatKind::Text, "Натисни «Чат VRChat», щоб писати в чат гри")),
+            "VRCHAT_CLEAR" => Some((ChatKind::Clear, "Стерти")),
+            _ => None,
+        } {
+            return Some(KeyData {
+                label: vec![kind.1.into()],
+                button_state: KeyButtonData::Chat(kind.0),
+                cap_type: KeyCapType::Other,
+                case_pair: None,
+            });
+        }
+
         if key == "KEYMAP_CYCLE" {
             button_state = KeyButtonData::KeymapSwitch {
                 layouts: keyboard_layouts.to_vec(),
@@ -82,8 +96,15 @@ impl Layout {
                 .as_ref()
                 .and_then(|m| m.get_name())
                 .unwrap_or("Layout");
+            let short = if keymap_name.to_lowercase().contains("ukrain") || keymap_name == "ua" {
+                "УКР".to_string()
+            } else if keymap_name.to_lowercase().starts_with("english") || keymap_name == "us" {
+                "EN".to_string()
+            } else {
+                keymap_name.to_string()
+            };
             return Some(KeyData {
-                label: vec![keymap_name.into()],
+                label: vec![short],
                 button_state,
                 cap_type: KeyCapType::Other,
                 case_pair: None,

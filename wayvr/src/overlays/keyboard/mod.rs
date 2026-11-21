@@ -52,6 +52,10 @@ pub const KEYBOARD_NAME: &str = "kbd";
 const AUTO_RELEASE_MODS: [KeyModifier; 5] = [SHIFT, CTRL, ALT, SUPER, ALTGR];
 const SYSTEM_LAYOUT_ALIASES: [&str; 5] = ["mozc", "pinyin", "hangul", "sayura", "unikey"];
 
+fn layout_file() -> std::path::PathBuf {
+    wlx_common::config_io::get_config_root().join("keyboard_layout.txt")
+}
+
 pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
     let layout = layout::Layout::load_from_disk();
 
@@ -70,6 +74,16 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         maybe_keymap = None;
     }
 
+    // EN <-> UK button works out of the box; the last chosen layout is remembered
+    let kb_layouts: Vec<Arc<str>> = if app.session.config.keyboard_layouts.is_empty() {
+        vec!["us".into(), "ua".into()]
+    } else {
+        app.session.config.keyboard_layouts.clone()
+    };
+    let saved_idx = std::fs::read_to_string(layout_file())
+        .ok()
+        .and_then(|t| kb_layouts.iter().position(|l| **l == *t.trim()));
+
     let default_state = KeyboardState {
         modifiers: 0,
         alt_modifier: alt_modifier_to_key(app.session.config.keyboard_middle_click_mode),
@@ -77,11 +91,13 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         overlay_list: OverlayList::default(),
         set_list: SetList::default(),
         clock_12h: app.session.config.clock_12h,
-        keymap_switch_layouts: app.session.config.keyboard_layouts.clone(),
-        keymap_switch_index: 0,
-        keymap_switch_pending: false,
+        keymap_switch_layouts: kb_layouts.clone(),
+        keymap_switch_index: saved_idx.unwrap_or(kb_layouts.len() - 1),
+        keymap_switch_pending: saved_idx.is_some(),
         caps: false,
         last_shift_tap: None,
+        chat_mode: false,
+        chat_text: String::new(),
     };
 
     let mut backend = KeyboardBackend {
@@ -92,6 +108,7 @@ pub fn create_keyboard(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig
         wlx_layout: layout,
         wayland: app.feats.desktop_backend.is_wayland(),
         re_fcitx: Regex::new(r"^keyboard-([^-]+)(?:-([^-]+))?$").unwrap(),
+        startup_switch: saved_idx.is_some(),
         re_keymap: Regex::new(r"^([a-zA-Z][a-zA-Z0-9]*)(?:\(([^)]+)\))?$").unwrap(),
     };
 
@@ -141,6 +158,8 @@ struct KeyboardBackend {
     wayland: bool,
     re_fcitx: Regex,
     re_keymap: Regex,
+    /// the first (restored) layout switch must not skip to the next layout when it is the one in use
+    startup_switch: bool,
 }
 
 impl KeyboardBackend {
@@ -324,12 +343,26 @@ impl OverlayBackend for KeyboardBackend {
         if self.panel().state.keymap_switch_pending {
             self.panel().state.keymap_switch_pending = false;
             let layouts = self.panel().state.keymap_switch_layouts.clone();
-            let index = self.panel().state.keymap_switch_index;
-            if self
-                .switch_keymap_by_name(&layouts[index], app)
-                .inspect_err(|e| log::warn!("{e:?}"))
-                .unwrap_or(false)
-            {
+            let mut switched = false;
+            let retry = !std::mem::take(&mut self.startup_switch);
+            // the layout in use may already be the next one: then go on to the following
+            for _ in 0..layouts.len().max(1) {
+                let index = self.panel().state.keymap_switch_index;
+                let r = self
+                    .switch_keymap_by_name(&layouts[index], app)
+                    .inspect_err(|e| log::warn!("{e:?}"));
+                if let Ok(true) = r {
+                    switched = true;
+                    let _ = std::fs::write(layout_file(), &*layouts[index]);
+                    break;
+                }
+                if !retry || r.is_err() || layouts.len() < 2 {
+                    break;
+                }
+                let n = (index + 1) % layouts.len();
+                self.panel().state.keymap_switch_index = n;
+            }
+            if switched {
                 let panel = self.panel();
                 if !panel.initialized {
                     panel.init(app)?;
@@ -410,6 +443,9 @@ struct KeyboardState {
     keymap_switch_layouts: Vec<Arc<str>>,
     keymap_switch_index: usize,
     keymap_switch_pending: bool,
+    /// VRChat chat mode: keys build `chat_text` instead of going to the system
+    chat_mode: bool,
+    chat_text: String,
     /// Caps Lock (double tap on Shift): Shift stays held until tapped again
     caps: bool,
     last_shift_tap: Option<std::time::Instant>,
@@ -437,6 +473,8 @@ impl KeyboardState {
             keymap_switch_pending: false,
             caps: self.caps,
             last_shift_tap: self.last_shift_tap,
+            chat_mode: self.chat_mode,
+            chat_text: std::mem::take(&mut self.chat_text),
         }
     }
 }
@@ -463,6 +501,9 @@ struct KeyState {
     sprites: SmallVec<[ChildWidget; 1]>,
     /// (lower, upper) label of a letter key
     case_pair: Option<(String, String)>,
+    /// characters for the VRChat chat (normal, shifted)
+    chat_chars: Option<(String, String)>,
+    shown_text: std::cell::RefCell<String>,
     shown_upper: Cell<bool>,
     /// 0 off, 1 one-shot, 2 caps (what the Shift icon shows)
     shown_shift: Cell<u8>,
@@ -490,6 +531,95 @@ enum KeyButtonData {
     KeymapSwitch {
         layouts: Vec<Arc<str>>,
     },
+    Chat(ChatKind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatKind {
+    Toggle,
+    Text,
+    Clear,
+}
+
+/// Sends the held modifiers to the system (not in chat mode: nothing may reach the game)
+fn sync_mods(app: &mut AppState, keyboard: &KeyboardState) {
+    if keyboard.chat_mode {
+        return;
+    }
+    app.hid_provider
+        .set_modifiers_routed(app.wvr_server.as_mut(), keyboard.modifiers);
+}
+
+/// VRChat chat: append / erase / send
+fn chat_key(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, vk: VirtualKey, button: MouseButtonEvent) {
+    let was_empty = kb.chat_text.is_empty();
+    let is_letter = key.case_pair.is_some();
+    let shift = (kb.modifiers & SHIFT != 0 && (!kb.caps || is_letter))
+        || matches!(button.index, MouseButtonIndex::Right);
+    match vk {
+        VirtualKey::BackSpace => {
+            kb.chat_text.pop();
+        }
+        VirtualKey::Return | VirtualKey::KP_Enter => {
+            chat_send(app, kb);
+            return;
+        }
+        VirtualKey::Space => {
+            if kb.chat_text.chars().count() < CHAT_MAX {
+                kb.chat_text.push(' ');
+            }
+        }
+        _ => {
+            if let Some((a, b)) = &key.chat_chars
+                && kb.chat_text.chars().count() < CHAT_MAX
+            {
+                kb.chat_text.push_str(if shift { b } else { a });
+            }
+        }
+    }
+    if was_empty != kb.chat_text.is_empty() {
+        chat_typing(app, !kb.chat_text.is_empty());
+    }
+}
+
+const CHAT_MAX: usize = 144;
+
+fn chat_typing(app: &mut AppState, typing: bool) {
+    #[cfg(feature = "osc")]
+    if let Some(s) = app.osc_sender.as_ref() {
+        let _ = s.send_message("/chatbox/typing".into(), vec![rosc::OscType::Bool(typing)]);
+    }
+    #[cfg(not(feature = "osc"))]
+    let _ = (app, typing);
+}
+
+fn chat_send(app: &mut AppState, kb: &mut KeyboardState) {
+    let text: String = kb.chat_text.trim().chars().take(CHAT_MAX).collect();
+    if text.is_empty() {
+        return;
+    }
+    #[cfg(feature = "osc")]
+    {
+        let ok = app.osc_sender.as_ref().is_some_and(|s| {
+            s.send_message(
+                "/chatbox/input".into(),
+                vec![rosc::OscType::String(text), rosc::OscType::Bool(true)],
+            )
+            .is_ok()
+        });
+        if !ok {
+            Toast::new(
+                ToastTopic::System,
+                Some(Translation::from_raw_text("Чат VRChat")),
+                Translation::from_raw_text("Не вдалося надіслати (OSC недоступний)"),
+            )
+            .with_timeout(4.)
+            .submit(app);
+            return;
+        }
+    }
+    chat_typing(app, false);
+    kb.chat_text.clear();
 }
 
 fn handle_press(
@@ -499,6 +629,35 @@ fn handle_press(
     button: MouseButtonEvent,
 ) {
     match &key.button_state {
+        KeyButtonData::Key { vk, pressed } if keyboard.chat_mode => {
+            chat_key(app, key, keyboard, *vk, button);
+            pressed.set(true);
+            play_key_click(app);
+        }
+        KeyButtonData::Chat(kind) => {
+            match kind {
+                ChatKind::Toggle => {
+                    keyboard.chat_mode = !keyboard.chat_mode;
+                    if keyboard.chat_mode {
+                        // what was held for the system is let go; nothing goes to the game now
+                        keyboard.modifiers = 0;
+                        keyboard.caps = false;
+                        app.hid_provider
+                            .set_modifiers_routed(app.wvr_server.as_mut(), 0);
+                    } else if !keyboard.chat_text.is_empty() {
+                        chat_typing(app, false);
+                    }
+                }
+                ChatKind::Clear => {
+                    if !keyboard.chat_text.is_empty() {
+                        keyboard.chat_text.clear();
+                        chat_typing(app, false);
+                    }
+                }
+                ChatKind::Text => {}
+            }
+            play_key_click(app);
+        }
         KeyButtonData::Key { vk, pressed } => {
             keyboard.modifiers |= match button.index {
                 MouseButtonIndex::Right => SHIFT,
@@ -506,8 +665,14 @@ fn handle_press(
                 _ => 0,
             };
 
+            // Caps Lock only affects letters (not digits and symbols)
+            let eff = if keyboard.caps && key.case_pair.is_none() {
+                keyboard.modifiers & !SHIFT
+            } else {
+                keyboard.modifiers
+            };
             app.hid_provider
-                .set_modifiers_routed(app.wvr_server.as_mut(), keyboard.modifiers);
+                .set_modifiers_routed(app.wvr_server.as_mut(), eff);
             app.hid_provider
                 .send_key_routed(app.wvr_server.as_mut(), *vk, true);
             pressed.set(true);
@@ -532,15 +697,15 @@ fn handle_press(
                 keyboard.last_shift_tap = Some(now);
             }
             keyboard.modifiers |= SHIFT;
-            app.hid_provider
-                .set_modifiers_routed(app.wvr_server.as_mut(), keyboard.modifiers);
+            sync_mods(app, keyboard);
             play_key_click(app);
         }
         KeyButtonData::Modifier { modifier, sticky } => {
-            sticky.set(keyboard.modifiers & *modifier == 0);
+            // Super is a tap (down on press, up on release) so that KDE opens its menu;
+            // the other modifiers latch until the next key
+            sticky.set(keyboard.modifiers & *modifier == 0 && *modifier != SUPER);
             keyboard.modifiers |= *modifier;
-            app.hid_provider
-                .set_modifiers_routed(app.wvr_server.as_mut(), keyboard.modifiers);
+            sync_mods(app, keyboard);
             play_key_click(app);
         }
         KeyButtonData::Macro { verbs } => {
@@ -583,6 +748,16 @@ fn handle_press(
 
 fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardState) -> bool {
     match &key.button_state {
+        KeyButtonData::Key { pressed, .. } if keyboard.chat_mode => {
+            pressed.set(false);
+            for m in &AUTO_RELEASE_MODS {
+                if *m == SHIFT && keyboard.caps {
+                    continue;
+                }
+                keyboard.modifiers &= !*m;
+            }
+            true
+        }
         KeyButtonData::Key { vk, pressed } => {
             pressed.set(false);
 
@@ -596,8 +771,7 @@ fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardSta
             }
             app.hid_provider
                 .send_key_routed(app.wvr_server.as_mut(), *vk, false);
-            app.hid_provider
-                .set_modifiers_routed(app.wvr_server.as_mut(), keyboard.modifiers);
+            sync_mods(app, keyboard);
             true
         }
         KeyButtonData::Modifier { modifier, sticky } => {
@@ -605,8 +779,7 @@ fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardSta
                 false
             } else {
                 keyboard.modifiers &= !*modifier;
-                app.hid_provider
-                    .set_modifiers_routed(app.wvr_server.as_mut(), keyboard.modifiers);
+                sync_mods(app, keyboard);
                 true
             }
         }

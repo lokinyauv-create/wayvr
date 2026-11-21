@@ -35,6 +35,7 @@ use wgui::{
 
 use super::{
     KeyButtonData, KeyState, KeyboardState, handle_press, handle_release,
+    ChatKind,
     layout::{self, KeyCapType},
 };
 
@@ -72,6 +73,7 @@ pub(super) fn create_keyboard_panel(
         bool_to_rc_str(!app.feats.desktop_backend.is_wayland()),
     );
 
+    let kb_layouts: Vec<std::sync::Arc<str>> = state.keymap_switch_layouts.clone();
     let mut panel = GuiPanel::new_from_template(app, "gui/keyboard.xml", state, params)?;
 
     let doc_params = new_doc_params(&mut panel);
@@ -109,7 +111,7 @@ pub(super) fn create_keyboard_panel(
                 has_altgr,
                 col,
                 row,
-                &app.session.config.keyboard_layouts,
+                &kb_layouts,
             ) else {
                 let _ = panel.layout.add_child(
                     div.id,
@@ -136,6 +138,22 @@ pub(super) fn create_keyboard_panel(
             params.insert_rc("id", my_id.clone());
             params.insert_rc("width", key_width.to_string().into());
             params.insert_rc("height", key_height.to_string().into());
+
+            // characters for the VRChat chat (normal / shifted)
+            let chat_chars: Option<(String, String)> = match (&key.case_pair, &key.cap_type) {
+                (Some(pair), _) => Some(pair.clone()),
+                (None, KeyCapType::Symbol | KeyCapType::SymbolAltGr) if key.label.len() >= 2 => {
+                    Some((key.label[0].clone(), key.label[1].clone()))
+                }
+                (None, KeyCapType::Other) if matches!(key.button_state, KeyButtonData::Key { .. }) => {
+                    key.label.first().filter(|l| l.chars().count() == 1).map(|l| (l.clone(), l.clone()))
+                }
+                _ => None,
+            };
+            let chat_kind = match key.button_state {
+                KeyButtonData::Chat(kind) => Some(kind),
+                _ => None,
+            };
 
             let mut label = key.label.into_iter();
             label
@@ -195,6 +213,8 @@ pub(super) fn create_keyboard_panel(
                         labels,
                         sprites,
                         case_pair: key.case_pair.clone(),
+                        chat_chars,
+                        shown_text: std::cell::RefCell::new(String::new()),
                         shown_upper: false.into(),
                         shown_shift: 0.into(),
                     })
@@ -275,6 +295,56 @@ pub(super) fn create_keyboard_panel(
                                             Translation::from_raw_text(if upper { up } else { lo }),
                                         );
                                     }
+                                }
+                                Ok(EventResult::Pass)
+                            }
+                        }),
+                    );
+                }
+
+                if chat_kind == Some(ChatKind::Toggle) {
+                    // lit while the VRChat chat mode is on
+                    panel.add_event_listener(
+                        widget_id,
+                        EventListenerKind::InternalStateChange,
+                        Box::new({
+                            let k = key_state.clone();
+                            move |common, data, _app, state| {
+                                if state.chat_mode {
+                                    on_press_anim(k.clone(), common, data);
+                                } else {
+                                    on_release_anim(k.clone(), common, data);
+                                }
+                                Ok(EventResult::Pass)
+                            }
+                        }),
+                    );
+                }
+
+                if chat_kind == Some(ChatKind::Text) {
+                    // the text typed so far is shown on the keyboard
+                    panel.add_event_listener(
+                        widget_id,
+                        EventListenerKind::InternalStateChange,
+                        Box::new({
+                            let k = key_state.clone();
+                            move |common, _data, _app, state| {
+                                let shown = if !state.chat_mode {
+                                    "Натисни «Чат VRChat», щоб писати в чат гри".to_string()
+                                } else if state.chat_text.is_empty() {
+                                    "Пиши… (Enter — надіслати)".to_string()
+                                } else {
+                                    let n = state.chat_text.chars().count();
+                                    let tail: String = state.chat_text.chars().skip(n.saturating_sub(70)).collect();
+                                    format!("{}{tail}▏  {n}/144", if n > 70 { "…" } else { "" })
+                                };
+                                if *k.shown_text.borrow() != shown
+                                    && let Some(child) = k.labels.first()
+                                {
+                                    if let Some(mut label) = common.state.widgets.get_as::<WidgetLabel>(child.id) {
+                                        label.set_text(common, Translation::from_raw_text(&shown));
+                                    }
+                                    *k.shown_text.borrow_mut() = shown;
                                 }
                                 Ok(EventResult::Pass)
                             }
