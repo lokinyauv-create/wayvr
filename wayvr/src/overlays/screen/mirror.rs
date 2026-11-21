@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use glam::{Affine2, Affine3A, Quat, Vec2, Vec3, vec3};
+use wlx_common::astr_containers::AStrMapExt;
 use wlx_capture::{WlxCapture, pipewire::ScreenCastParams};
 use wlx_common::{
     overlays::{BackendAttrib, BackendAttribValue},
@@ -29,7 +30,9 @@ use crate::{
 use super::backend::ScreenBackend;
 static MIRROR_COUNTER: AtomicUsize = AtomicUsize::new(1);
 
-pub struct MirrorBackend(ScreenBackend);
+/// `input` is true when the position of the picked source on the desktop is known (a monitor):
+/// then the pointer and the wheel are passed to the desktop like on a normal screen overlay
+pub struct MirrorBackend(ScreenBackend, bool);
 
 impl OverlayBackend for MirrorBackend {
     fn init(&mut self, _app: &mut AppState) -> anyhow::Result<()> {
@@ -57,12 +60,28 @@ impl OverlayBackend for MirrorBackend {
         self.0.notify(app, event_data)
     }
 
-    fn on_hover(&mut self, _: &mut AppState, _: &PointerHit) -> HoverResult {
-        HoverResult::consume()
+    fn on_hover(&mut self, app: &mut AppState, hit: &PointerHit) -> HoverResult {
+        if self.1 {
+            self.0.on_hover(app, hit)
+        } else {
+            HoverResult::consume()
+        }
     }
-    fn on_left(&mut self, _: &mut AppState, _: usize) {}
-    fn on_pointer(&mut self, _: &mut AppState, _: &PointerHit, _: bool) {}
-    fn on_scroll(&mut self, _: &mut AppState, _: &PointerHit, _delta: WheelDelta) {}
+    fn on_left(&mut self, app: &mut AppState, hand: usize) {
+        if self.1 {
+            self.0.on_left(app, hand);
+        }
+    }
+    fn on_pointer(&mut self, app: &mut AppState, hit: &PointerHit, pressed: bool) {
+        if self.1 {
+            self.0.on_pointer(app, hit, pressed);
+        }
+    }
+    fn on_scroll(&mut self, app: &mut AppState, hit: &PointerHit, delta: WheelDelta) {
+        if self.1 {
+            self.0.on_scroll(app, hit, delta);
+        }
+    }
     fn get_interaction_transform(&mut self) -> Option<Affine2> {
         self.0.get_interaction_transform()
     }
@@ -74,6 +93,53 @@ impl OverlayBackend for MirrorBackend {
     }
 }
 
+fn mirrors_file() -> std::path::PathBuf {
+    wlx_common::config_io::get_config_root().join("mirrors.json")
+}
+
+/// Names of the mirrors that were open when WayVR was closed
+pub fn saved_mirrors() -> Vec<Arc<str>> {
+    let names: Vec<String> = std::fs::read_to_string(mirrors_file())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    // the next new mirror must not reuse a saved name
+    let max = names
+        .iter()
+        .filter_map(|n| n.strip_prefix("M-").and_then(|x| x.parse::<usize>().ok()))
+        .max()
+        .unwrap_or(0);
+    MIRROR_COUNTER.fetch_max(max + 1, Ordering::Relaxed);
+    names.into_iter().map(Into::into).collect()
+}
+
+fn write_saved(names: &[String]) {
+    if let Ok(t) = serde_json::to_string(names) {
+        let _ = std::fs::write(mirrors_file(), t);
+    }
+}
+
+fn remember_mirror(name: &str) {
+    let mut names: Vec<String> = saved_mirrors().iter().map(|n| n.to_string()).collect();
+    if !names.iter().any(|n| n == name) {
+        names.push(name.to_string());
+        write_saved(&names);
+    }
+}
+
+/// A mirror was closed: forget it and its portal token
+pub fn forget_mirror(name: &str, app: &mut AppState) {
+    let names: Vec<String> = saved_mirrors()
+        .iter()
+        .map(|n| n.to_string())
+        .filter(|n| n != name)
+        .collect();
+    write_saved(&names);
+    if app.session.pw_tokens.arc_rm(name).is_some() {
+        let _ = crate::state::save_pw_token_config(app.session.pw_tokens.clone());
+    }
+}
+
 pub fn new_mirror_name() -> Arc<str> {
     format!("M-{}", MIRROR_COUNTER.fetch_add(1, Ordering::Relaxed)).into()
 }
@@ -81,24 +147,32 @@ pub fn new_mirror_name() -> Arc<str> {
 pub fn new_mirror(name: Arc<str>, app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
     fn finalize_fn(
         name: Arc<str>,
-        _: Vec2,
-        _: Vec2,
+        pos: Vec2,
+        size: Vec2,
         capture: Box<dyn WlxCapture<WlxCaptureIn, WlxCaptureOut>>,
         app: &mut AppState,
     ) -> Box<dyn OverlayBackend> {
-        let renderer =
+        let mut renderer =
             ScreenBackend::new_raw(name, app.feats.xr_backend, CaptureType::PipeWire, capture);
 
-        let backend = MirrorBackend(renderer);
+        // the portal tells where a monitor is on the desktop; a window has no known position
+        let known = size.x > 0.0 && size.y > 0.0;
+        if known {
+            renderer.logical_pos = pos;
+            renderer.logical_size = size;
+            renderer.apply_mouse_transform_with_override(wlx_capture::frame::Transform::Undefined);
+        }
 
-        Box::new(backend)
+        Box::new(MirrorBackend(renderer, known))
     }
 
+    remember_mirror(&name);
+    let token = app.session.pw_tokens.arc_get(&name).map(|t| t.clone().into());
     let params = ScreenCastParams {
-        token: None,
+        token,
         embed_mouse: true,
         screens_only: false,
-        persist: false,
+        persist: true,
         allow_multiple: false,
     };
 

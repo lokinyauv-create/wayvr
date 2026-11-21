@@ -321,7 +321,15 @@ fn check(mut par: CheckParams, finalize_fn: ScreenCastFinalizeFn) {
                     par.name,
                     pw_result.streams
                 );
-                let node_id = pw_result.streams.first().unwrap().node_id; // streams guaranteed to have at least one element
+                let stream = pw_result.streams.first().unwrap(); // streams guaranteed to have at least one element
+                let node_id = stream.node_id;
+                // a picked monitor comes with its place on the desktop (needed for mouse input)
+                if par.logical_size == Vec2::ZERO
+                    && let (Some(p), Some(sz)) = (stream.position, stream.size)
+                {
+                    par.logical_pos = Vec2::new(p.0 as f32, p.1 as f32);
+                    par.logical_size = Vec2::new(sz.0 as f32, sz.1 as f32);
+                }
                 log::info!("{}: PipeWire node selected: {}", par.name, node_id);
 
                 if let Some(id) = par.notify_id.take() {

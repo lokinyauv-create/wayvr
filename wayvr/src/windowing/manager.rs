@@ -171,6 +171,19 @@ where
             me.add(OverlayWindowData::from_config(panel), app);
         }
 
+        // mirrors that were open last time come back (their portal tokens are remembered)
+        #[cfg(feature = "wayland")]
+        if !headless {
+            for name in crate::overlays::screen::mirror::saved_mirrors() {
+                match crate::overlays::screen::mirror::new_mirror(name.clone(), app) {
+                    Ok(mirror) => {
+                        me.add(OverlayWindowData::from_config(mirror), app);
+                    }
+                    Err(e) => log::warn!("Could not restore mirror {name}: {e:?}"),
+                }
+            }
+        }
+
         // overwrite default layout with saved layout, if exists
         me.restore_layout(app);
         me.overlays_changed(app)?;
@@ -878,6 +891,11 @@ impl<T> OverlayWindowManager<T> {
         };
 
         let ret_val = self.overlays.remove(id);
+        if let Some(o) = ret_val.as_ref()
+            && matches!(o.config.category, OverlayCategory::Mirror)
+        {
+            crate::overlays::screen::mirror::forget_mirror(&o.config.name, app);
+        }
         let internal = ret_val.as_ref().is_some_and(|o| {
             matches!(
                 o.config.category,
