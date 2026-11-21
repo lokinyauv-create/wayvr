@@ -16,6 +16,10 @@
       >
         <label id="title" text="~title" margin_left="8" color="on_background" size="22" weight="bold" />
         <div gap="4">
+          <Button macro="window_button" _release="::OverlayToggle kbd" tooltip_str="Клавіатура" tooltip_side="bottom">
+            <sprite macro="window_button_icon" src="@/watch/keyboard.svg" />
+          </Button>
+
           <Button macro="window_button" _release="::EditToggle">
             <sprite macro="window_button_icon" src="@/watch/edit.svg" />
           </Button>

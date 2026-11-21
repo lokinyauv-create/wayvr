@@ -25,3 +25,12 @@ shipped** with WayVR: the program downloads them in the background (every few da
 - The authoress's own words go to `~/.config/wayvr/user-dictionary.txt` (stays on her computer).
 
 This feature was written by Claude (AI) for the authoress of this fork.
+
+## Ideas taken from XSOverlay Tweak
+
+Several small features were inspired by [chaixshot/xsoverlay-tweak](https://github.com/chaixshot/xsoverlay-tweak)
+(MIT licence, a BepInEx plugin for XSOverlay): controller vibration on hover / key press / grab / click,
+protection against a grabbed window slipping out of the hand, smoothing of hand- and head-following windows,
+three presses to close a window, a lockable Ctrl key, a power-saving mode and a keyboard button on window panels.
+Only the *ideas* were used; no code was copied. Everything here is written from scratch in Rust by Claude (AI) for
+the authoress of this fork.
