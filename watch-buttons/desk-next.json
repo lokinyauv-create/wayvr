@@ -1,0 +1,6 @@
+{
+  "name": "Стіл ▶",
+  "tooltip": "Наступна віртуальна стільниця KDE (по колу, номер у сповіщенні)",
+  "icon": "desk-next.svg",
+  "press": "$HOME/.local/bin/wayvr-desk next"
+}

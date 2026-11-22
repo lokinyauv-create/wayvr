@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""wayvr-desk next|prev — гортає віртуальні стільниці KDE по колу й показує «Стільниця N/M — назва»."""
+import ast, re, subprocess, sys
+
+def desktops():
+    r = subprocess.run(["gdbus", "call", "--session", "-d", "org.kde.KWin", "-o", "/VirtualDesktopManager",
+                        "-m", "org.freedesktop.DBus.Properties.GetAll", "org.kde.KWin.VirtualDesktopManager"],
+                       capture_output=True, text=True)
+    txt = re.sub(r"uint32 (\d+)", r"\1", r.stdout.strip()).replace("<", "").replace(">", "")
+    txt = txt.replace("false", "False").replace("true", "True")
+    d = ast.literal_eval(txt.rstrip(","))[0]
+    lst = d["desktops"]
+    cur = next((i + 1 for i, x in enumerate(lst) if x[1] == d["current"]), 1)
+    return [x[2] for x in lst], cur
+
+step = -1 if (sys.argv[1:] or ["next"])[0] == "prev" else 1
+try:
+    names, cur = desktops()
+    n = len(names)
+    new = (cur - 1 + step) % n + 1
+    subprocess.run(["qdbus-qt6", "org.kde.KWin", "/KWin", "setCurrentDesktop", str(new)])
+    msg = f"Стільниця {new}/{n} — {names[new - 1]}"
+except Exception as e:
+    msg = f"Стільниці: не вдалося ({e})"
+subprocess.run(["notify-send", "-t", "2000", "-h", "string:x-canonical-private-synchronous:wayvr-desk", "WayVR", msg])
