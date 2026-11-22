@@ -318,6 +318,7 @@ impl OverlayBackend for ScreenBackend {
     fn on_pointer(&mut self, app: &mut AppState, hit: &PointerHit, pressed: bool) {
         if pressed {
             crate::overlays::keyboard::request_chat_off();
+            crate::overlays::keyboard::release_super_for_pointer(app);
         }
         let mut btn = match hit.mode {
             PointerMode::Right => MOUSE_RIGHT,

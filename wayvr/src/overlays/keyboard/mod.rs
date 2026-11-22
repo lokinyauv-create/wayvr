@@ -57,6 +57,36 @@ mod model_update;
 /// and the typing goes to the system again
 static CHAT_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Mirror of the modifiers the keyboard holds towards the system, and of when Super was latched.
+static KB_MODS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static SUPER_RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SUPER_SINCE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// A latched Win lets go by itself after this long without another key
+const SUPER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// Let go of Super without KDE reading it as a lone tap (which would open the menu):
+/// a harmless F24 tap between press and release cancels the tap.
+fn release_super_quiet(app: &mut AppState, mods_without_super: KeyModifier) {
+    log::info!("keyboard: releasing latched Super (mods now {mods_without_super:#x})");
+    app.hid_provider
+        .send_key_routed(app.wvr_server.as_mut(), VirtualKey::F24, true);
+    app.hid_provider
+        .send_key_routed(app.wvr_server.as_mut(), VirtualKey::F24, false);
+    app.hid_provider
+        .set_modifiers_routed(app.wvr_server.as_mut(), mods_without_super);
+    KB_MODS.store(mods_without_super, Ordering::Relaxed);
+    SUPER_RELEASED.store(true, Ordering::Relaxed);
+    *SUPER_SINCE.lock().unwrap() = None;
+}
+
+/// Mouse clicks on a monitor must never carry a latched Win (KDE would turn them into Meta+drag).
+pub fn release_super_for_pointer(app: &mut AppState) {
+    let m = KB_MODS.load(Ordering::Relaxed);
+    if m & SUPER != 0 {
+        release_super_quiet(app, m & !SUPER);
+    }
+}
+
 pub fn request_chat_off() {
     CHAT_OFF.store(true, Ordering::Relaxed);
 }
@@ -419,6 +449,25 @@ impl OverlayBackend for KeyboardBackend {
         self.panel().init(app)
     }
     fn should_render(&mut self, app: &mut AppState) -> anyhow::Result<ShouldRender> {
+        {
+            let timed_out = SUPER_SINCE
+                .lock()
+                .unwrap()
+                .is_some_and(|t| t.elapsed() >= SUPER_TIMEOUT);
+            let st = &mut self.panel().state;
+            if timed_out && st.modifiers & SUPER != 0 {
+                let m = st.modifiers & !SUPER;
+                release_super_quiet(app, m);
+            }
+            let st = &mut self.panel().state;
+            if SUPER_RELEASED.swap(false, Ordering::Relaxed) {
+                st.modifiers &= !SUPER;
+                self.panel().push_event(
+                    app,
+                    &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+                );
+            }
+        }
         if CHAT_OFF.swap(false, Ordering::Relaxed) && self.panel().state.chat_mode {
             self.panel().state.chat_mode = false;
             if !self.panel().state.chat_text.is_empty() {
@@ -637,6 +686,8 @@ impl OverlayBackend for KeyboardBackend {
         self.panel().state.ctrl_lock = false;
         app.hid_provider
             .set_modifiers_routed(app.wvr_server.as_mut(), 0);
+        KB_MODS.store(0, Ordering::Relaxed);
+        *SUPER_SINCE.lock().unwrap() = None;
         self.panel().pause(app)
     }
     fn resume(&mut self, app: &mut AppState) -> anyhow::Result<()> {
@@ -1038,6 +1089,13 @@ fn sync_mods(app: &mut AppState, keyboard: &KeyboardState) {
     }
     app.hid_provider
         .set_modifiers_routed(app.wvr_server.as_mut(), keyboard.modifiers);
+    KB_MODS.store(keyboard.modifiers, Ordering::Relaxed);
+    let mut since = SUPER_SINCE.lock().unwrap();
+    if keyboard.modifiers & SUPER == 0 {
+        *since = None;
+    } else if since.is_none() {
+        *since = Some(std::time::Instant::now());
+    }
 }
 
 /// VRChat chat: append / erase / send
