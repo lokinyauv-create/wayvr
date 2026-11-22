@@ -9,7 +9,9 @@ use input_linux::{
     AbsoluteAxis, AbsoluteInfo, AbsoluteInfoSetup, EventKind, InputId, Key, RelativeAxis,
     UInputHandle,
 };
+use std::collections::VecDeque;
 use std::fs::File;
+use std::time::{Duration, Instant};
 use std::mem::transmute;
 use std::sync::atomic::AtomicBool;
 use strum::IntoEnumIterator;
@@ -23,7 +25,14 @@ pub struct UInputProvider {
     desktop_origin: DVec2,
     cur_modifiers: u8,
     current_action: MouseAction,
+    /// Button events are queued (never dropped) and released at the earliest 40 ms after press.
+    button_queue: VecDeque<MouseButtonAction>,
+    last_press: Option<Instant>,
+    last_sent_pos: Option<DVec2>,
 }
+
+/// Shortest time a mouse button stays down; Electron/Chromium ignore taps that are too short.
+const MIN_CLICK_HOLD: Duration = Duration::from_millis(40);
 
 impl UInputProvider {
     pub fn try_new() -> Option<Self> {
@@ -106,6 +115,9 @@ impl UInputProvider {
             desktop_origin: DVec2::ZERO,
             current_action: MouseAction::default(),
             cur_modifiers: 0,
+            button_queue: VecDeque::new(),
+            last_press: None,
+            last_sent_pos: None,
         })
     }
     fn send_button_internal(&self, button: u16, down: bool) {
@@ -171,8 +183,10 @@ impl HidProvider for UInputProvider {
         self.current_action.last_requested_pos = Some(new_pos);
     }
     fn send_button(&mut self, button: u16, down: bool) {
-        if self.current_action.button.is_none() {
-            self.current_action.button = Some(MouseButtonAction { button, down });
+        self.button_queue
+            .push_back(MouseButtonAction { button, down });
+        if down && self.current_action.scroll.is_none() {
+            // the click must land exactly where the pointer is now
             self.current_action.pos = self.current_action.last_requested_pos;
         }
     }
@@ -220,11 +234,34 @@ impl HidProvider for UInputProvider {
     fn set_keymap(&mut self, _keymap: &XkbKeymap) {}
 
     fn commit(&mut self) {
+        let mut moved = false;
         if let Some(pos) = self.current_action.pos.take() {
+            moved = self.last_sent_pos != Some(pos);
+            self.last_sent_pos = Some(pos);
             self.mouse_move_internal(pos);
         }
-        if let Some(button) = self.current_action.button.take() {
-            self.send_button_internal(button.button, button.down);
+        if let Some(front) = self.button_queue.front().copied() {
+            // press: if the pointer just jumped, let the app see the motion first (next frame)
+            // release: keep the button down for at least MIN_CLICK_HOLD
+            let defer = if front.down {
+                moved
+            } else {
+                self.last_press
+                    .is_some_and(|t| t.elapsed() < MIN_CLICK_HOLD)
+            };
+            if !defer {
+                self.button_queue.pop_front();
+                if front.down {
+                    self.last_press = Some(Instant::now());
+                }
+                log::debug!(
+                    "uinput button {:#x} {} at {:?}",
+                    front.button,
+                    if front.down { "down" } else { "up" },
+                    self.last_sent_pos
+                );
+                self.send_button_internal(front.button, front.down);
+            }
         }
         if let Some(scroll) = self.current_action.scroll.take() {
             self.wheel_internal(scroll);

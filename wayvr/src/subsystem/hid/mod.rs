@@ -20,6 +20,7 @@ pub struct WheelDelta {
     pub y: f32,
 }
 
+#[derive(Clone, Copy)]
 struct MouseButtonAction {
     button: u16,
     down: bool,

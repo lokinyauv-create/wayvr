@@ -338,15 +338,22 @@ impl OverlayBackend for ScreenBackend {
             set_next_move(app.session.config.click_freeze_time_ms as _);
         }
 
-        app.hid_provider.inner.send_button(btn, pressed);
-
-        if !pressed {
-            return;
-        }
         let pos = self.mouse_transform.transform_point2(hit.uv);
-        app.hid_provider
-            .inner
-            .mouse_move(DVec2::new(pos.x as _, pos.y as _));
+        log::debug!(
+            "click: {} btn={:#x} uv={:?} screen_pos={:?} pointer={}",
+            if pressed { "down" } else { "up" },
+            btn,
+            hit.uv,
+            pos,
+            hit.pointer
+        );
+        if pressed {
+            // move to the exact click spot first, even during the post-click move freeze
+            app.hid_provider
+                .inner
+                .mouse_move(DVec2::new(pos.x as _, pos.y as _));
+        }
+        app.hid_provider.inner.send_button(btn, pressed);
     }
 
     fn on_scroll(&mut self, app: &mut AppState, _hit: &PointerHit, mut delta: WheelDelta) {
