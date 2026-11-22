@@ -340,7 +340,7 @@ impl OverlayBackend for ScreenBackend {
         }
 
         let pos = self.mouse_transform.transform_point2(hit.uv);
-        log::debug!(
+        log::info!(
             "click: {} btn={:#x} uv={:?} screen_pos={:?} pointer={}",
             if pressed { "down" } else { "up" },
             btn,

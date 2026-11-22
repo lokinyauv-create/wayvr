@@ -254,7 +254,7 @@ impl HidProvider for UInputProvider {
                 if front.down {
                     self.last_press = Some(Instant::now());
                 }
-                log::debug!(
+                log::info!(
                     "uinput button {:#x} {} at {:?}",
                     front.button,
                     if front.down { "down" } else { "up" },
