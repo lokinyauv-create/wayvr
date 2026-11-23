@@ -367,6 +367,36 @@ pub(super) fn create_keyboard_panel(
                     );
                 }
 
+                if matches!(key_state.button_state, KeyButtonData::DeskMode) {
+                    // lit while paging desktops with the arrows; shows the current desktop number
+                    panel.add_event_listener(
+                        widget_id,
+                        EventListenerKind::InternalStateChange,
+                        Box::new({
+                            let k = key_state.clone();
+                            move |common, data, _app, _state| {
+                                let on = super::DESK_ON.load(std::sync::atomic::Ordering::Relaxed);
+                                let n = super::DESK_NUM.load(std::sync::atomic::Ordering::Relaxed);
+                                let shown = if on && n > 0 { format!("Стіл {n}") } else { "Стіл".to_string() };
+                                if *k.shown_text.borrow() != shown
+                                    && let Some(child) = k.labels.first()
+                                {
+                                    if let Some(mut label) = common.state.widgets.get_as::<WidgetLabel>(child.id) {
+                                        label.set_text(common, Translation::from_raw_text(&shown));
+                                    }
+                                    *k.shown_text.borrow_mut() = shown;
+                                }
+                                if on {
+                                    on_press_anim(k.clone(), common, data);
+                                } else {
+                                    on_release_anim(k.clone(), common, data);
+                                }
+                                Ok(EventResult::Pass)
+                            }
+                        }),
+                    );
+                }
+
                 if let Some(idx) = clip_idx {
                     // the clipboard history strip
                     panel.add_event_listener(

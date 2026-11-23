@@ -20,16 +20,14 @@ row_size: 23
 # Specifies the size of each key. The sum of any given row must equal RowSize
 key_sizes:
     - [3, 16.5, 1.5, 2]
-    - [2.5, 2.5, 18]
     - [6, 6, 6, 3, 2]
-    - [4, 4, 4, 4, 4, 3]
-    - [2, 2, 2, 2.5, 2, 2, 2, 2, 2, 2, 2.5]
+    - [3.5, 3.5, 3.5, 1.5, 1.5, 1.5, 1.5, 2, 1.5, 1.5, 1.5]
     - [1.5,0.5, 1, 1, 1, 1,0.5,1, 1, 1, 1,0.5,1, 1, 1, 1, 0.5, 1, 1, 1, 0.5, 1, 1, 2]
     - [1,   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2,     0.5, 1, 1, 1, 0.5,    1, 1, 1, 1]
     - [1.5,  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5,  0.5, 1, 1, 1, 0.5,    1, 1, 1, 1]
     - [1.75,  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.25,   4,                    1, 1, 1, 1]
     - [1.25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.75,    1.5,    1, 1.5,       1, 1, 1, 1]
-    - [1.25, 1.25, 1.25, 6.25, 1.25, 1.25, 1.25, 1.25, 0.5, 1, 1, 1, 0.5,    2,    1, 1]
+    - [1.25, 1.25, 1.25, 5.25, 1.25, 1.25, 1.25, 1.25, 1, 0.5, 1, 1, 1, 0.5,    2,    1, 1]
 
 # The layout of the keyboard.
 # Accepted are:
@@ -39,22 +37,18 @@ key_sizes:
 # - ~ (null) will leave an empty space with the corresponding size from key_sizes
 main_layout:
     - ["VRCHAT_TOGGLE", "VRCHAT_TEXT", "VRCHAT_CLEAR", "KEYMAP_CYCLE"]
-    - ["DESK_PREV", "DESK_NEXT", ~]
     - ["SUGGEST_0", "SUGGEST_1", "SUGGEST_2", "SUGGEST_ADD", "VOICE"]
-    - ["CLIP_0", "CLIP_1", "CLIP_2", "CLIP_3", "CLIP_4", "CLIP_CLEAR"]
-    - ["Copy", "Cut", "Paste", "PasteNF", "SelAll", "Undo", "Redo", "SelL", "SelR", "SelHome", "SelEnd"]
+    - ["CLIP_0", "CLIP_1", "CLIP_2", "CLIP_CLEAR", "Copy", "Cut", "Paste", "PasteNF", "SelAll", "Undo", "Redo"]
     - ["Escape", ~, "F1", "F2", "F3", "F4", ~, "F5", "F6", "F7", "F8", ~, "F9", "F10", "F11", "F12", ~, "Print", "Scroll", "Pause", ~, "Copy", "Paste", ~]
     - ["Oem3", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N0", "Minus", "Plus", "BackSpace", ~, "Insert", "Home", "Prior", ~, "NumLock", "KP_Divide", "KP_Multiply", "KP_Subtract"]
     - ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "Oem4", "Oem6", "Oem5", ~, "Delete", "End", "Next", ~, "KP_7", "KP_8", "KP_9", "KP_Add"]
     - ["XF86Favorites", "A", "S", "D", "F", "G", "H", "J", "K", "L", "Oem1", "Oem7", "Return", ~, "KP_4", "KP_5", "KP_6", ~]
     - ["LShift", "Oem102", "Z", "X", "C", "V", "B", "N", "M", "Comma", "Period", "Oem2", "RShift", ~, "Up", ~, "KP_1", "KP_2", "KP_3", "KP_Enter"]
-    - ["LCtrl", "LSuper", "LAlt", "Space", "AltGr", "RSuper", "Menu", "RCtrl", ~, "Left", "Down", "Right", ~, "KP_0", "KP_Decimal", "Load"]
+    - ["LCtrl", "LSuper", "LAlt", "Space", "AltGr", "RSuper", "Menu", "RCtrl", "DESK_MODE", ~, "Left", "Down", "Right", ~, "KP_0", "KP_Decimal", "Load"]
 
 # Shell commands to be used in a layout.
 # Value is an array of string arguments.
 exec_commands:
-    DESK_PREV: [ "sh", "-c", "$HOME/.local/bin/wayvr-desk prev" ] # previous KDE virtual desktop
-    DESK_NEXT: [ "sh", "-c", "$HOME/.local/bin/wayvr-desk next" ] # next KDE virtual desktop
     Load: [ "killall", "-USR1", "wayvr"] # reloads keymap
 
 # Series of keypresses to be used in a layout.
@@ -69,29 +63,19 @@ macros:
     SelAll: [ "LCtrl DOWN", "A", "LCtrl UP" ]
     Undo: [ "LCtrl DOWN", "Z", "LCtrl UP" ]
     Redo: [ "LCtrl DOWN", "LShift DOWN", "Z", "LShift UP", "LCtrl UP" ]
-    SelL: [ "LShift DOWN", "Left", "LShift UP" ]
-    SelR: [ "LShift DOWN", "Right", "LShift UP" ]
-    SelHome: [ "LShift DOWN", "Home", "LShift UP" ]
-    SelEnd: [ "LShift DOWN", "End", "LShift UP" ]
 
 # Custom labels to use.
 # Key: element of main_layout
 # Value: Array of strings. 0th element is the upper row, 1st element is lower row.
 # For empty labels, use [] (do not use ~)
 labels:
-    "Copy":           ["Копіюв."]
-    "Cut":            ["Вирізати"]
-    "Paste":          ["Вставити"]
-    "PasteNF":        ["Вст. без форм."]
-    "SelAll":         ["Все"]
-    "Undo":           ["Скасув."]
-    "Redo":           ["Повтор."]
-    "SelL":           ["⇧ ←"]
-    "SelR":           ["⇧ →"]
-    "SelHome":        ["⇧ Home"]
-    "SelEnd":         ["⇧ End"]
-    "DESK_PREV":      ["◀ Стільниця"]
-    "DESK_NEXT":      ["Стільниця ▶"]
+    "Copy":           ["Коп."]
+    "Cut":           ["Виріз."]
+    "Paste":           ["Вст."]
+    "PasteNF":           ["Вст. текст"]
+    "SelAll":           ["Все"]
+    "Undo":           ["↶"]
+    "Redo":           ["↷"]
     "Escape":         ["Esc"]
     "Prior":          ["PgUp"]
     "Next":           ["PgDn"]

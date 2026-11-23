@@ -52,6 +52,38 @@ mod layout;
 mod syslayouts;
 pub mod suggest;
 mod clip;
+
+/// «Стіл» key: while lit, ← → page through the KDE virtual desktops and ↑ opens the overview
+static DESK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DESK_NUM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DESK_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DESK_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// Runs `wayvr-desk <dir>` (if any) off the render thread, then reads the current desktop number.
+fn desk_run(dir: Option<&'static str>) {
+    std::thread::spawn(move || {
+        if let Some(d) = dir {
+            let _ = Command::new("sh")
+                .args(["-c", &format!("$HOME/.local/bin/wayvr-desk {d}")])
+                .status();
+        }
+        if let Ok(o) = Command::new("qdbus-qt6")
+            .args(["org.kde.KWin", "/KWin", "currentDesktop"])
+            .output()
+            && let Ok(n) = String::from_utf8_lossy(&o.stdout).trim().parse::<u32>()
+        {
+            DESK_NUM.store(n, Ordering::Relaxed);
+        }
+        DESK_VER.fetch_add(1, Ordering::Relaxed);
+    });
+}
+
+fn desk_overview() {
+    let _ = Command::new("qdbus-qt6")
+        .args(["org.kde.kglobalaccel", "/component/kwin", "invokeShortcut", "Overview"])
+        .spawn();
+}
+
 mod model_update;
 
 /// Set when the user works with a monitor / mirror: VRChat chat mode then switches off
@@ -566,6 +598,13 @@ impl OverlayBackend for KeyboardBackend {
             }
         }
         clip::start();
+        let dv = DESK_VER.load(Ordering::Relaxed);
+        if dv != DESK_SEEN.swap(dv, Ordering::Relaxed) {
+            self.panel().push_event(
+                app,
+                &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+            );
+        }
         let cv = clip::version();
         if cv != CLIP_SEEN.swap(cv, Ordering::Relaxed) {
             self.panel().push_event(
@@ -882,6 +921,8 @@ enum KeyButtonData {
     Suggest(usize),
     /// 0..4 = a clipboard history entry (right click deletes it), 99 = clear the history
     Clip(usize),
+    /// the «Стіл» mode key
+    DeskMode,
     /// push to talk (Whisper)
     Voice,
 }
@@ -1264,6 +1305,27 @@ fn handle_press(
             }
             play_key_click(app);
         }
+        KeyButtonData::DeskMode => {
+            let on = !DESK_ON.load(Ordering::Relaxed);
+            DESK_ON.store(on, Ordering::Relaxed);
+            if on {
+                desk_run(None);
+            }
+            DESK_VER.fetch_add(1, Ordering::Relaxed);
+            play_key_click(app);
+        }
+        KeyButtonData::Key { vk, pressed }
+            if DESK_ON.load(Ordering::Relaxed)
+                && matches!(vk, VirtualKey::Left | VirtualKey::Right | VirtualKey::Up) =>
+        {
+            match vk {
+                VirtualKey::Left => desk_run(Some("prev")),
+                VirtualKey::Right => desk_run(Some("next")),
+                _ => desk_overview(),
+            }
+            pressed.set(true);
+            play_key_click(app);
+        }
         KeyButtonData::Clip(idx) => {
             if *idx == 99 {
                 clip::clear();
@@ -1461,6 +1523,13 @@ fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardSta
                 }
                 keyboard.modifiers &= !*m;
             }
+            true
+        }
+        KeyButtonData::Key { vk, pressed }
+            if DESK_ON.load(Ordering::Relaxed)
+                && matches!(vk, VirtualKey::Left | VirtualKey::Right | VirtualKey::Up) =>
+        {
+            pressed.set(false);
             true
         }
         KeyButtonData::Key { vk, pressed } => {
