@@ -33,6 +33,33 @@ fn scale_text(steamvr_percent: i32) -> String {
 	)
 }
 
+/// monado-ctl of the hotplug build when installed, else the system one
+fn monado_ctl() -> PathBuf {
+	let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+	let own = home.join(".local/opt/monado-hotplug/bin/monado-ctl");
+	if own.is_file() { own } else { PathBuf::from("monado-ctl") }
+}
+
+/// current headset brightness in percent (SteamVR's slider: 0..150)
+fn read_brightness() -> i32 {
+	Command::new(monado_ctl())
+		.arg("--get-brightness")
+		.output()
+		.ok()
+		.and_then(|o| String::from_utf8_lossy(&o.stdout).lines().last()?.trim().trim_end_matches('%').parse().ok())
+		.unwrap_or(100)
+}
+
+fn set_brightness(percent: i32) {
+	let _ = Command::new(monado_ctl())
+		.arg("--set-brightness")
+		.arg(format!("{percent}%"))
+		.stdout(std::process::Stdio::null())
+		.stderr(std::process::Stdio::null())
+		.spawn()
+		.map(|mut c| std::thread::spawn(move || { let _ = c.wait(); }));
+}
+
 fn dropin_path() -> PathBuf {
 	let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
 	home.join(".config/systemd/user/monado.service.d/headset.conf")
@@ -76,11 +103,59 @@ impl Choice {
 	}
 }
 
+/// Idle power-off of controllers and trackers (like SteamVR's power settings). WayVR's own timer
+/// re-reads this file every few seconds, so changes need no restart. Seconds, 0 = never.
+fn idle_text(minutes: i32) -> String {
+	if minutes == 0 { "ніколи".to_string() } else { format!("{minutes} хв") }
+}
+
+fn idle_conf_path() -> PathBuf {
+	let base = std::env::var_os("XDG_CONFIG_HOME")
+		.map(PathBuf::from)
+		.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
+	base.join("wayvr/idle-poweroff.conf")
+}
+
+fn idle_get(key: &str, default: i32) -> i32 {
+	std::fs::read_to_string(idle_conf_path())
+		.ok()
+		.and_then(|t| {
+			t.lines()
+				.filter_map(|l| l.split_once('='))
+				.filter(|(k, _)| k.trim() == key)
+				.last()
+				.and_then(|(_, v)| v.trim().parse().ok())
+		})
+		.unwrap_or(default)
+}
+
+fn idle_set(key: &str, value: i32) {
+	let path = idle_conf_path();
+	if let Some(dir) = path.parent() {
+		let _ = std::fs::create_dir_all(dir);
+	}
+	let old = std::fs::read_to_string(&path).unwrap_or_default();
+	let mut out: Vec<String> = old
+		.lines()
+		.filter(|l| l.split_once('=').map(|(k, _)| k.trim() != key).unwrap_or(true))
+		.map(|l| l.to_string())
+		.collect();
+	out.push(format!("{key}={value}"));
+	if let Err(e) = std::fs::write(&path, out.join("\n") + "\n") {
+		log::error!("Idle power-off: cannot write {}: {e}", path.display());
+	}
+}
+
 #[derive(Clone)]
 enum Task {
+	/// minutes, 0 = never
+	SetIdleControllers(i32),
+	SetIdleTrackers(i32),
 	SetMode(i32),
 	/// slider, in SteamVR percent
 	SetScale(i32),
+	/// brightness slider, percent (applied at once, no restart)
+	SetBrightness(i32),
 	Apply,
 }
 
@@ -89,6 +164,7 @@ pub struct State {
 	root_id: WidgetID,
 	choice: Choice,
 	pending_apply: bool,
+	brightness: i32,
 }
 
 impl State {
@@ -108,8 +184,9 @@ impl State {
 		};
 		let tasks = Tasks::<Task>::new();
 		let choice = Choice::load();
-		fill(mp.layout, mp.parser_state, mp.doc_params, root_id, &tasks, choice, false)?;
-		Ok(State { tasks, root_id, choice, pending_apply: false })
+		let brightness = read_brightness();
+		fill(mp.layout, mp.parser_state, mp.doc_params, root_id, &tasks, choice, false, brightness)?;
+		Ok(State { tasks, root_id, choice, pending_apply: false, brightness })
 	}
 
 	pub fn update(
@@ -121,10 +198,38 @@ impl State {
 		let mut changed = false;
 		for task in self.tasks.drain() {
 			match task {
+				Task::SetIdleControllers(v) | Task::SetIdleTrackers(v) => {
+					let (key, label) = if matches!(task, Task::SetIdleControllers(_)) {
+						("controllers", "idle_controllers_label")
+					} else {
+						("trackers", "idle_trackers_label")
+					};
+					idle_set(key, v * 60);
+					if let Ok(id) = parser_state.get_widget_id(label) {
+						let mut globals = layout.state.globals.get();
+						if let Ok(mut l) = layout.state.widgets.cast_as::<WidgetLabel>(id) {
+							l.set_text_simple(&mut globals, Translation::from_raw_text(&idle_text(v)));
+						}
+					}
+					layout.mark_redraw();
+					continue;
+				}
 				Task::SetMode(m) => {
 					self.choice.mode = m;
 					self.choice.save();
 					self.pending_apply = false;
+				}
+				Task::SetBrightness(percent) => {
+					self.brightness = percent;
+					set_brightness(percent);
+					if let Ok(id) = parser_state.get_widget_id("headset_brightness_label") {
+						let mut globals = layout.state.globals.get();
+						if let Ok(mut label) = layout.state.widgets.cast_as::<WidgetLabel>(id) {
+							label.set_text_simple(&mut globals, Translation::from_raw_text(&format!("{percent}%")));
+						}
+					}
+					layout.mark_redraw();
+					continue;
 				}
 				Task::SetScale(percent) => {
 					self.choice.scale = (percent as f32 * MONADO_PER_STEAMVR).round() as i32;
@@ -160,7 +265,7 @@ impl State {
 		}
 		if changed {
 			layout.remove_children(self.root_id);
-			fill(layout, parser_state, doc_params, self.root_id, &self.tasks, self.choice, self.pending_apply)?;
+			fill(layout, parser_state, doc_params, self.root_id, &self.tasks, self.choice, self.pending_apply, self.brightness)?;
 		}
 		Ok(())
 	}
@@ -216,6 +321,7 @@ fn fill(
 	tasks: &Tasks<Task>,
 	choice: Choice,
 	pending_apply: bool,
+	brightness: i32,
 ) -> anyhow::Result<()> {
 	let mut hint = TemplateParams::new();
 	hint.insert(
@@ -223,6 +329,26 @@ fn fill(
 		"Частота і роздільність (як у SteamVR). Вищі значення краще виглядають, але потребують потужнішої відеокарти: якщо FPS нижче частоти шолома, картинка тремтить. Зміна діє після перезапуску VR.",
 	);
 	parser_state.instantiate_template(doc_params, "HintText", layout, root, hint)?;
+
+	let mut title = TemplateParams::new();
+	title.insert("text", "Яскравість екранів шолома (як у SteamVR: 100% = стандарт, до 150%). Діє одразу");
+	parser_state.instantiate_template(doc_params, "HintText", layout, root, title)?;
+	let mut bp = TemplateParams::new();
+	bp.insert("id", "headset_brightness");
+	bp.insert("min", "20");
+	bp.insert("max", "150");
+	bp.insert("step", "5");
+	bp.insert_str("value", brightness.to_string());
+	bp.insert_str("text", format!("{brightness}%"));
+	parser_state.instantiate_template(doc_params, "HeadsetSlider", layout, root, bp)?;
+	parser_state
+		.fetch_component_as::<ComponentSlider>("headset_brightness")?
+		.on_value_changed(Box::new({
+			let tasks = tasks.clone();
+			move |_common, e| {
+				tasks.push(Task::SetBrightness(e.value.round() as i32));
+			}
+		}));
 
 	let mut title = TemplateParams::new();
 	title.insert("text", "Частота шолома");
@@ -255,6 +381,37 @@ fn fill(
 				tasks.push(Task::SetScale(e.value.round() as i32));
 			}
 		}));
+
+	let mut title = TemplateParams::new();
+	title.insert(
+		"text",
+		"Автовимкнення контролерів і трекерів, якщо вони нерухомі й без натискань (як у SteamVR). Діє одразу, перезапуск не потрібен. Увімкнути назад: кнопка на пристрої",
+	);
+	parser_state.instantiate_template(doc_params, "HintText", layout, root, title)?;
+	for (key, caption, make) in [
+		("controllers", "Вимикати контролери через (0 = ніколи)", Task::SetIdleControllers as fn(i32) -> Task),
+		("trackers", "Вимикати трекери через (0 = ніколи)", Task::SetIdleTrackers as fn(i32) -> Task),
+	] {
+		let mut t = TemplateParams::new();
+		t.insert("text", caption);
+		parser_state.instantiate_template(doc_params, "HintText", layout, root, t)?;
+		let minutes = idle_get(key, 300) / 60;
+		let id = format!("idle_{key}");
+		let mut sp = TemplateParams::new();
+		sp.insert_str("id", id.clone());
+		sp.insert("min", "0");
+		sp.insert("max", "30");
+		sp.insert("step", "1");
+		sp.insert_str("value", minutes.to_string());
+		sp.insert_str("text", idle_text(minutes));
+		parser_state.instantiate_template(doc_params, "HeadsetSlider", layout, root, sp)?;
+		parser_state.fetch_component_as::<ComponentSlider>(&id)?.on_value_changed(Box::new({
+			let tasks = tasks.clone();
+			move |_common, e| {
+				tasks.push(make(e.value.round() as i32));
+			}
+		}));
+	}
 
 	choice_button(
 		layout, parser_state, doc_params, root, "headset_apply",

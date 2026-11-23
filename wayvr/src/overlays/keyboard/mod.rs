@@ -529,6 +529,7 @@ impl OverlayBackend for KeyboardBackend {
             let mut changed = false;
             if self.panel().state.voice == VoiceState::Recording {
                 let level = app.whisper_sst.as_ref().map_or(0.0, crate::subsystem::whisper_stt::WhisperStt::level);
+                let silence_ms = app.session.config.voice_silence_s.clamp(1.0, 6.0) * 1000.0;
                 let kb = &mut self.panel().state;
                 kb.voice_level = level;
                 if level > 0.04 {
@@ -539,7 +540,7 @@ impl OverlayBackend for KeyboardBackend {
                 }
                 let elapsed = since.map_or(0, |t| t.elapsed().as_secs());
                 let stop = if kb.voice_pressed.is_none()
-                    && kb.voice_quiet_since.is_some_and(|t| t.elapsed().as_millis() > 1400)
+                    && kb.voice_quiet_since.is_some_and(|t| t.elapsed().as_millis() as f32 > silence_ms)
                 {
                     log::info!("Voice: the speech ended, stopping");
                     true
@@ -569,6 +570,13 @@ impl OverlayBackend for KeyboardBackend {
                     Ok(text) if !text.trim().is_empty() => {
                         log::info!("Voice: text for the keyboard: {text:?}");
                         voice_result(kb, &text);
+                        if !kb.chat_mode
+                            && let Some(t) = kb.voice_text.take()
+                        {
+                            paste_text(app, kb, t.trim());
+                            kb.word.clear();
+                            word_changed(kb);
+                        }
                     }
                     Ok(_) if !kb.voice_heard => {
                         kb.voice_note = Some("Мікрофон не чує звуку — перевір, що він увімкнений і не заглушений".into());
@@ -1107,6 +1115,8 @@ fn compose_key(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, vk: V
 
 /// Speech arrived from Whisper
 fn voice_stop(app: &mut AppState, kb: &mut KeyboardState) {
+    app.audio_sample_player
+        .play_sample(&mut app.audio_system, "wvr_input_capture_ungrabbed");
     if let Some(w) = app.whisper_sst.as_mut() {
         let _ = w.ptt_end();
     }
@@ -1160,6 +1170,16 @@ fn chat_key(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, vk: Virt
         || matches!(button.index, MouseButtonIndex::Right);
     match vk {
         VirtualKey::BackSpace => {
+            if kb.chat_text.is_empty() {
+                // nothing left to erase: clear the already sent message from the chatbox
+                #[cfg(feature = "osc")]
+                if let Some(s) = app.osc_sender.as_ref() {
+                    let _ = s.send_message(
+                        "/chatbox/input".into(),
+                        vec![rosc::OscType::String(String::new()), rosc::OscType::Bool(true)],
+                    );
+                }
+            }
             kb.chat_text.pop();
         }
         VirtualKey::Return | VirtualKey::KP_Enter => {
@@ -1264,6 +1284,7 @@ fn handle_press(
                             Ok(_progress) => {
                                 log::info!("Voice: recording started (language {lang})");
                                 keyboard.voice = VoiceState::Recording;
+                                app.audio_sample_player.play_sample(&mut app.audio_system, "wvr_input_capture_grabbed");
                                 keyboard.voice_since = Some(std::time::Instant::now());
                                 keyboard.voice_pressed = Some(std::time::Instant::now());
                                 keyboard.voice_heard = false;

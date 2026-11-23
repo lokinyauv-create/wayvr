@@ -267,6 +267,10 @@ const fn def_grab_sensitivity() -> f32 {
 	0.5 // with the force check a moderate closing is enough
 }
 
+const fn def_voice_silence() -> f32 {
+	3.0
+}
+
 const fn def_one() -> f32 {
 	1.0
 }
@@ -583,6 +587,10 @@ pub struct GeneralConfig {
 	/// smoothing of overlays that follow a hand or the head: 0 none ... 0.9 very soft
 	#[serde(default)]
 	pub overlay_smoothing: f32,
+
+	/// voice input: how long the silence must last before the recording ends (seconds)
+	#[serde(default = "def_voice_silence")]
+	pub voice_silence_s: f32,
 
 	/// power saving: overlays are redrawn only ~20 times a second while no pointer touches any of them
 	#[serde(default)]

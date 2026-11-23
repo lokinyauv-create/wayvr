@@ -1,6 +1,0 @@
-{
-  "name": "Стіл ◀",
-  "tooltip": "Попередня віртуальна стільниця KDE (по колу, номер у сповіщенні)",
-  "icon": "desk-prev.svg",
-  "press": "$HOME/.local/bin/wayvr-desk prev"
-}

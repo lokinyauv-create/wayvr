@@ -460,13 +460,13 @@ pub(super) fn create_keyboard_panel(
                                 } else if let Some(t) = state.voice_text.as_ref().filter(|_| !state.chat_mode) {
                                     let n = t.chars().count();
                                     let tail: String = t.chars().skip(n.saturating_sub(60)).collect();
-                                    format!("Голос: {}{tail}▏  · тап сюди або Enter — вставити, «Стерти» — скасувати", if n > 60 { "…" } else { "" })
+                                    format!("Голос: {}{tail}▏  ", if n > 60 { "…" } else { "" })
                                 } else if let Some(note) = state.voice_note.as_ref().filter(|_| !state.chat_mode) {
                                     format!("🎤 {note}")
                                 } else if !state.chat_mode {
-                                    "Пишу в: СИСТЕМУ (у вікно з фокусом)   ·   «Чат VRChat» — писати в гру".to_string()
+                                    " ".to_string()
                                 } else if state.chat_text.is_empty() {
-                                    "Пишу в: VRChat — Enter надсилає".to_string()
+                                    "VRChat".to_string()
                                 } else {
                                     let n = state.chat_text.chars().count();
                                     let tail: String = state.chat_text.chars().skip(n.saturating_sub(60)).collect();
