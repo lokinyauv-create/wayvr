@@ -48,11 +48,14 @@ impl FrameStatsSampler {
         self.next_sample = now + SAMPLE_INTERVAL;
 
         if compositor.get_current_scene_focus_process() == 0 {
+            crate::backend::openxr::monado_state::OPENVR_GAME_PID.store(0, std::sync::atomic::Ordering::Relaxed);
             self.last = None;
             return Some(None);
         }
 
         let stats = compositor.get_cumulative_stats();
+        crate::backend::openxr::monado_state::OPENVR_GAME_PID
+            .store(stats.m_nPid, std::sync::atomic::Ordering::Relaxed);
         let current = Counters {
             pid: stats.m_nPid,
             presents: stats.m_nNumFramePresents,

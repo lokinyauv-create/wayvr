@@ -150,6 +150,16 @@ fn build_buttons(
     Ok(())
 }
 
+/// The buttons that make sense on the running VR system: this build never moves the SteamVR
+/// zone, so the floor button is left out under SteamVR.
+fn visible_buttons(app: &AppState) -> Vec<WatchButton> {
+    let mut buttons = shown_buttons(&app.session.config);
+    if app.feats.xr_backend.is_open_vr() {
+        buttons.retain(|b| b.id != "fix_floor");
+    }
+    buttons
+}
+
 pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
     let state = WatchState {
         clock_12h: app.session.config.clock_12h,
@@ -166,7 +176,7 @@ pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
         extra: panel.doc_extra.take().unwrap_or_default(),
     };
 
-    let buttons = shown_buttons(&app.session.config);
+    let buttons = visible_buttons(app);
     build_buttons(&mut panel, app, &doc_params, buttons)?;
 
     panel.on_notify = Some(Box::new({
@@ -200,7 +210,7 @@ pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
                 OverlayEventData::SettingsChanged => {
                     panel.layout.mark_redraw();
 
-                    let buttons = shown_buttons(&app.session.config);
+                    let buttons = visible_buttons(app);
                     if buttons != panel.state.buttons {
                         build_buttons(panel, app, &doc_params, buttons)?;
                         elems_changed = true;

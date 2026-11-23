@@ -89,8 +89,16 @@ unsafe extern "C" {
     fn libc_getuid() -> u32;
 }
 
+/// pid of the game SteamVR shows now (0 = none); set by the OpenVR backend so that the ping
+/// finds the game's server under SteamVR the same way as under Monado
+pub static OPENVR_GAME_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// pid of the game that reported its frame rate last (a report younger than 3 s)
 pub fn running_game_pid() -> Option<u32> {
+    let vr = OPENVR_GAME_PID.load(std::sync::atomic::Ordering::Relaxed);
+    if vr != 0 {
+        return Some(vr);
+    }
     let mut newest: Option<(SystemTime, u32)> = None;
     for entry in std::fs::read_dir(game_fps_dir()).ok()?.flatten() {
         let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else {
