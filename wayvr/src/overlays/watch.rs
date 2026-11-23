@@ -150,14 +150,8 @@ fn build_buttons(
     Ok(())
 }
 
-/// The buttons that make sense on the running VR system: this build never moves the SteamVR
-/// zone, so the floor button is left out under SteamVR.
 fn visible_buttons(app: &AppState) -> Vec<WatchButton> {
-    let mut buttons = shown_buttons(&app.session.config);
-    if app.feats.xr_backend.is_open_vr() {
-        buttons.retain(|b| b.id != "fix_floor");
-    }
-    buttons
+    shown_buttons(&app.session.config)
 }
 
 pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {

@@ -140,7 +140,31 @@ fn init_run_params() -> backend::RunParams {
 }
 
 #[allow(clippy::unnecessary_wraps)]
+/// The screen-share portal ties a saved permission to the app id it derives from the systemd
+/// scope of the caller. WayVR is started from the launcher, vr-start, a terminal... each with
+/// another scope, so every start asked again. Always run inside the scope `app-dev.lokinya.WayVR-*`.
+fn ensure_stable_app_id() {
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os("WAYVR_NO_SCOPE").is_some() {
+        return;
+    }
+    let cg = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    if cg.contains("app-dev.lokinya.WayVR") {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let unit = format!("app-dev.lokinya.WayVR-{}.scope", std::process::id());
+    let err = std::process::Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--collect", "--unit", &unit, "--"])
+        .arg(exe)
+        .args(std::env::args_os().skip(1))
+        .env("WAYVR_NO_SCOPE", "1")
+        .exec();
+    eprintln!("systemd-run failed, continuing without a stable app id: {err}");
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ensure_stable_app_id();
     let mut args = if std::env::args().skip(1).any(|a| !a.is_empty()) {
         Args::parse()
     } else {

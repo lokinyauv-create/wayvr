@@ -48,7 +48,8 @@ impl PlayspaceMover {
         overlays: &mut OverlayWindowManager<OpenVrOverlayData>,
         task: PlayspaceTask,
     ) {
-        if !MOVES_ZONE {
+        // the floor button is a single deliberate action and stays; dragging/rotating never runs
+        if !MOVES_ZONE && !matches!(task, PlayspaceTask::FixFloor) {
             log::debug!("Ignoring playspace task: zone changes are disabled");
             return;
         }
