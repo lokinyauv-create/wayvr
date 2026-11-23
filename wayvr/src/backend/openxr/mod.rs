@@ -421,6 +421,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             .submit(&mut app);
         }
 
+        overlays.update_magnets(&mut app);
         overlays.sync_trackers_to_watch();
         overlays.values_mut().for_each(|o| o.config.tick(&mut app));
 

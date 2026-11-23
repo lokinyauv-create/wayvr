@@ -13,3 +13,9 @@
 - Zone/floor moving (SteamVR: never, by decision; Monado: fix floor, gravity).
 - Dashboard Monado tab, stereo mode of screens (Monado only).
 - Grab/hand input source: OpenXR actions vs SteamVR bindings (behaviour must feel the same).
+
+## Audit 2026-11-23 (main loops + input of both backends)
+Same in both now: first placement after a steady head pose, ping game pid, floor button (one-shot, 5 s),
+keyboard magnet to screens (`update_magnets`, was SteamVR-only), watch FPS, tracker list on the watch.
+Still different on purpose: space drag/rotate/gravity/snap-turn (Monado only), `monado_state`, controller/tracker
+3D models, idle power-off, skybox/passthrough, dashboard Monado tab.
