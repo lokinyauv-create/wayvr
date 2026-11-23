@@ -137,6 +137,13 @@ where
             set.overlays.insert(me.keyboard_id, kbd_state.clone());
         }
 
+        match crate::overlays::tools::create_tools(app) {
+            Ok(t) => {
+                me.add(OverlayWindowData::from_config(t), app);
+            }
+            Err(e) => log::warn!("Could not create the clipboard/symbols panel: {e:?}"),
+        }
+
         let anchor = OverlayWindowData::from_config(create_anchor(app)?);
         me.add(anchor, app);
 

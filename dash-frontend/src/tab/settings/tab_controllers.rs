@@ -61,6 +61,7 @@ impl State {
 		options_slider_f32(mp, c, SettingType::GrabSensitivity, 0.15, 0.95, 0.05)?;
 		options_slider_f32(mp, c, SettingType::GrabForce, 0.03, 0.4, 0.01)?;
 		options_checkbox(mp, c, SettingType::GrabAntiSlip)?;
+		options_checkbox(mp, c, SettingType::AutoCapital)?;
 		options_slider_f32(mp, c, SettingType::OverlaySmoothing, 0.0, 0.9, 0.1)?;
 		options_slider_f32(mp, c, SettingType::VoiceSilence, 1.0, 6.0, 0.5)?;
 		options_checkbox(mp, c, SettingType::HapticsEnabled)?;

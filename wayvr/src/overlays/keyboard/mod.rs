@@ -51,7 +51,7 @@ pub mod builder;
 mod layout;
 mod syslayouts;
 pub mod suggest;
-mod clip;
+pub mod clip;
 
 /// «Стіл» key: while lit, ← → page through the KDE virtual desktops and ↑ opens the overview
 static DESK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -91,6 +91,47 @@ mod model_update;
 static CHAT_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 static CLIP_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// Key held down on the keyboard: (key, time of the next repeat, repeats so far)
+static REPEAT: std::sync::Mutex<Option<(VirtualKey, std::time::Instant, u32)>> = std::sync::Mutex::new(None);
+/// the last typed character ended a sentence (. ! ?)
+static SENTENCE_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn is_modifier_key(vk: VirtualKey) -> bool {
+    matches!(
+        vk,
+        VirtualKey::LShift | VirtualKey::RShift | VirtualKey::LCtrl | VirtualKey::RCtrl | VirtualKey::LAlt
+            | VirtualKey::AltGr | VirtualKey::LSuper | VirtualKey::RSuper | VirtualKey::Menu
+            | VirtualKey::NumLock
+    )
+}
+
+/// One repeat step of the held key; Backspace speeds up and after ~1.5 s deletes whole words.
+fn repeat_tick(app: &mut AppState) {
+    let mut g = REPEAT.lock().unwrap();
+    let Some((vk, next, n)) = g.as_mut() else { return };
+    if std::time::Instant::now() < *next {
+        return;
+    }
+    *n += 1;
+    let (vk, n) = (*vk, *n);
+    let word_mode = vk == VirtualKey::BackSpace && n > 24;
+    let ms = if word_mode { 170 } else if n > 8 { 35 } else { 60 };
+    *next = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    drop(g);
+    let mut seq = vec![];
+    if word_mode {
+        seq.push((VirtualKey::LCtrl, true));
+    }
+    seq.push((vk, true));
+    seq.push((vk, false));
+    if word_mode {
+        seq.push((VirtualKey::LCtrl, false));
+    }
+    for (k, d) in seq {
+        app.hid_provider.send_key_routed(app.wvr_server.as_mut(), k, d);
+    }
+}
 
 /// Mirror of the modifiers the keyboard holds towards the system, and of when Super was latched.
 static KB_MODS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -606,6 +647,7 @@ impl OverlayBackend for KeyboardBackend {
             }
         }
         clip::start();
+        repeat_tick(app);
         let dv = DESK_VER.load(Ordering::Relaxed);
         if dv != DESK_SEEN.swap(dv, Ordering::Relaxed) {
             self.panel().push_event(
@@ -931,6 +973,8 @@ enum KeyButtonData {
     Clip(usize),
     /// the «Стіл» mode key
     DeskMode,
+    /// opens the clipboard / symbols / emoji panel
+    Tools,
     /// push to talk (Whisper)
     Voice,
 }
@@ -1326,6 +1370,16 @@ fn handle_press(
             }
             play_key_click(app);
         }
+        KeyButtonData::Tools => {
+            app.tasks
+                .enqueue(crate::backend::task::TaskType::Overlay(
+                    crate::backend::task::OverlayTask::ToggleOverlay(
+                        crate::windowing::OverlaySelector::Name(crate::overlays::tools::TOOLS_NAME.into()),
+                        crate::backend::task::ToggleMode::Toggle,
+                    ),
+                ));
+            play_key_click(app);
+        }
         KeyButtonData::DeskMode => {
             let on = !DESK_ON.load(Ordering::Relaxed);
             DESK_ON.store(on, Ordering::Relaxed);
@@ -1418,6 +1472,29 @@ fn handle_press(
                 .set_modifiers_routed(app.wvr_server.as_mut(), eff);
             app.hid_provider
                 .send_key_routed(app.wvr_server.as_mut(), *vk, true);
+            if !is_modifier_key(*vk) {
+                // a tap now; the repeat while it is held is done here (not by the compositor)
+                app.hid_provider
+                    .send_key_routed(app.wvr_server.as_mut(), *vk, false);
+                *REPEAT.lock().unwrap() = Some((
+                    *vk,
+                    std::time::Instant::now() + std::time::Duration::from_millis(450),
+                    0,
+                ));
+            }
+            if app.session.config.auto_capital {
+                let shifted = keyboard.modifiers & SHIFT != 0;
+                let ch = key
+                    .chat_chars
+                    .as_ref()
+                    .and_then(|(a, b)| if shifted { b.chars().next() } else { a.chars().next() });
+                if *vk == VirtualKey::Space && SENTENCE_END.swap(false, Ordering::Relaxed) {
+                    keyboard.modifiers |= SHIFT;
+                    sync_mods(app, keyboard);
+                } else {
+                    SENTENCE_END.store(matches!(ch, Some('.' | '!' | '?')), Ordering::Relaxed);
+                }
+            }
             pressed.set(true);
             play_key_click(app);
             track_system_key(keyboard, key, *vk, button);
@@ -1555,6 +1632,7 @@ fn handle_release(app: &mut AppState, key: &KeyState, keyboard: &mut KeyboardSta
         }
         KeyButtonData::Key { vk, pressed } => {
             pressed.set(false);
+            *REPEAT.lock().unwrap() = None;
 
             for m in &AUTO_RELEASE_MODS {
                 if (*m == SHIFT && keyboard.caps) || (*m == CTRL && keyboard.ctrl_lock) {

@@ -33,7 +33,7 @@ impl MonadoState {
     /// writes (`$XDG_RUNTIME_DIR/xr-fps/<pid>`: "<fps> <display_hz>", once per second).
     /// Called every frame, reads at most once per second.
     pub fn update(&mut self) {
-        if self.window_start.elapsed().as_secs_f32() < 1.0 {
+        if self.window_start.elapsed().as_secs_f32() < 0.2 {
             return;
         }
         self.window_start = Instant::now();

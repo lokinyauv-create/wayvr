@@ -513,7 +513,7 @@ impl ControllerRenderer {
     }
 
     /// Poses of the trackers to draw (WayVR space); empty unless the calibrator's dots are switched on
-    fn tracker_poses(&mut self, app: &AppState) -> Vec<Affine3A> {
+    fn tracker_poses(&mut self, app: &AppState, xr: &XrState) -> Vec<Affine3A> {
         if !crate::gui::panel::trackers::status().is_some_and(|s| s.dots) {
             return Vec::new();
         }
@@ -530,7 +530,15 @@ impl ControllerRenderer {
                 }
             }
         }
-        self.feed.poll(&app.input_state.hmd)
+        // how far ahead of now the frame is shown (the headset pose is for that moment)
+        let lead_ns = if xr.instance.exts().khr_convert_timespec_time.is_some() {
+            xr.instance
+                .now()
+                .map_or(12_000_000, |now| xr.predicted_display_time.as_nanos() - now.as_nanos())
+        } else {
+            12_000_000
+        };
+        self.feed.poll(&app.input_state.hmd, lead_ns)
     }
 
     /// `~/.config/wayvr/trackers/vive-tracker/model.obj` + `model.png` (SteamVR's generic_tracker, in meters)
@@ -594,7 +602,7 @@ impl ControllerRenderer {
         }
         self.poll_selection();
         let hands = show_hands && self.selection.enabled;
-        let trackers = self.tracker_poses(app);
+        let trackers = self.tracker_poses(app, xr);
         if !hands && trackers.is_empty() {
             return;
         }

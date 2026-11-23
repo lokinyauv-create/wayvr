@@ -393,10 +393,18 @@ pub(super) fn setup_custom_button<S: 'static>(
                     }
 
                     // switches light up while their feature is on
-                    let lit: Option<fn(&super::trackers::TrackerStatus) -> bool> = match &*arg {
-                        "toggle tpose" => Some(|s| s.tpose),
-                        "toggle dots" => Some(|s| s.dots),
-                        "override" => Some(|s| s.override_left.is_some()),
+                    type Lit = Box<dyn Fn(&super::trackers::TrackerStatus) -> bool>;
+                    let lit: Option<Lit> = match &*arg {
+                        "toggle tpose" => Some(Box::new(|s| s.tpose)),
+                        "toggle dots" => Some(Box::new(|s| s.dots)),
+                        "toggle voice" => Some(Box::new(|s| s.voice)),
+                        "toggle enabled" => Some(Box::new(|s| s.enabled)),
+                        "override" => Some(Box::new(|s| s.override_left.is_some())),
+                        // where the waist tracker hangs: the chosen circle lights up
+                        a if a.starts_with("mount ") => {
+                            let want = a["mount ".len()..].to_string();
+                            Some(Box::new(move |s| s.waist_mount.as_deref().unwrap_or("auto") == want))
+                        }
                         _ => None,
                     };
                     if let Some(lit) = lit {
@@ -759,6 +767,62 @@ pub(super) fn setup_custom_button<S: 'static>(
                             return Ok(EventResult::Pass);
                         }
                         app.session.config.handsfree_pointer = val;
+                        Ok(EventResult::Consumed)
+                    })
+                }
+                "::ClipPaste" | "::ClipDelete" => {
+                    let Some(i) = args.next().and_then(|a| a.parse::<usize>().ok()) else {
+                        log_cmd_missing_arg(parser_state, TAG, name, command);
+                        return;
+                    };
+                    let delete = command == "::ClipDelete";
+                    Box::new(move |_common, data, app, _| {
+                        if !test_button(data) || !test_duration(&button, app) {
+                            return Ok(EventResult::Pass);
+                        }
+                        if delete {
+                            crate::overlays::keyboard::clip::remove(i);
+                        } else if let Some(t) = crate::overlays::keyboard::clip::get(i) {
+                            crate::overlays::keyboard::clip::paste_text(app, &t);
+                        }
+                        Ok(EventResult::Consumed)
+                    })
+                }
+                "::ClipClear" => Box::new(move |_common, data, app, _| {
+                    if !test_button(data) || !test_duration(&button, app) {
+                        return Ok(EventResult::Pass);
+                    }
+                    crate::overlays::keyboard::clip::clear();
+                    Ok(EventResult::Consumed)
+                }),
+                "::TextPaste" => {
+                    let text: String = args.collect::<Vec<_>>().join(" ");
+                    Box::new(move |_common, data, app, _| {
+                        if !test_button(data) || !test_duration(&button, app) {
+                            return Ok(EventResult::Pass);
+                        }
+                        crate::overlays::keyboard::clip::paste_text(app, &text);
+                        Ok(EventResult::Consumed)
+                    })
+                }
+                "::EditKey" => {
+                    let what: String = args.next().unwrap_or("").to_string();
+                    Box::new(move |_common, data, app, _| {
+                        if !test_button(data) || !test_duration(&button, app) {
+                            return Ok(EventResult::Pass);
+                        }
+                        crate::overlays::keyboard::clip::edit_key(app, &what);
+                        Ok(EventResult::Consumed)
+                    })
+                }
+                "::ToolsMode" => {
+                    let m = args.next().and_then(|a| a.parse::<u8>().ok()).unwrap_or(0);
+                    Box::new(move |_common, data, app, _| {
+                        if !test_button(data) || !test_duration(&button, app) {
+                            return Ok(EventResult::Pass);
+                        }
+                        crate::overlays::tools::set_mode(m);
+                        let _ = app;
                         Ok(EventResult::Consumed)
                     })
                 }

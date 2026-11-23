@@ -588,6 +588,10 @@ pub struct GeneralConfig {
 	#[serde(default)]
 	pub overlay_smoothing: f32,
 
+	/// keyboard: the next letter is capital after . ! ? and a space
+	#[serde(default)]
+	pub auto_capital: bool,
+
 	/// voice input: how long the silence must last before the recording ends (seconds)
 	#[serde(default = "def_voice_silence")]
 	pub voice_silence_s: f32,

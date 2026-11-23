@@ -101,3 +101,63 @@ pub fn clear() {
     HIST.lock().unwrap().clear();
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
+
+/// Puts `text` into the clipboard of whoever receives the typing and presses Ctrl+V.
+pub fn paste_text(app: &mut crate::state::AppState, text: &str) {
+    use crate::subsystem::hid::VirtualKey;
+    use crate::subsystem::input::InputFocus;
+    let ok = match app.hid_provider.get_input_focus() {
+        InputFocus::WayVR => {
+            if let Some(wvr) = app.wvr_server.as_mut() {
+                wvr.set_clipboard(text);
+                true
+            } else {
+                false
+            }
+        }
+        InputFocus::PhysicalScreen => Command::new("wl-copy")
+            .arg("--")
+            .arg(text)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success()),
+    };
+    if ok {
+        for (vk, down) in [
+            (VirtualKey::LCtrl, true),
+            (VirtualKey::V, true),
+            (VirtualKey::V, false),
+            (VirtualKey::LCtrl, false),
+        ] {
+            app.hid_provider.send_key_routed(app.wvr_server.as_mut(), vk, down);
+        }
+    }
+}
+
+/// Ctrl+<key> (and Ctrl+Shift+Z) for the edit icons
+pub fn edit_key(app: &mut crate::state::AppState, name: &str) {
+    use crate::subsystem::hid::VirtualKey;
+    let (key, shift) = match name {
+        "copy" => (VirtualKey::C, false),
+        "cut" => (VirtualKey::X, false),
+        "paste" => (VirtualKey::V, false),
+        "all" => (VirtualKey::A, false),
+        "undo" => (VirtualKey::Z, false),
+        "redo" => (VirtualKey::Z, true),
+        _ => return,
+    };
+    let mut seq = vec![(VirtualKey::LCtrl, true)];
+    if shift {
+        seq.push((VirtualKey::LShift, true));
+    }
+    seq.push((key, true));
+    seq.push((key, false));
+    if shift {
+        seq.push((VirtualKey::LShift, false));
+    }
+    seq.push((VirtualKey::LCtrl, false));
+    for (vk, down) in seq {
+        app.hid_provider.send_key_routed(app.wvr_server.as_mut(), vk, down);
+    }
+}

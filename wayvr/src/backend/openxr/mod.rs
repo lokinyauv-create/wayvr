@@ -38,6 +38,7 @@ mod blocker;
 mod controller_mesh;
 mod controllers;
 mod helpers;
+mod idle_poweroff;
 mod input;
 mod lines;
 pub mod monado_state;
@@ -80,6 +81,7 @@ fn foreign_client_running(monado: &mut libmonado::Monado) -> bool {
 
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
+    idle_poweroff::spawn();
     let (xr_instance, system) = match helpers::init_xr() {
         Ok((xr_instance, system)) => (xr_instance, system),
         Err(e) => {

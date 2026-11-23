@@ -36,6 +36,8 @@ pub(super) fn init_xr() -> Result<(xr::Instance, xr::SystemId), anyhow::Error> {
 
     let mut enabled_extensions = xr::ExtensionSet::default();
     enabled_extensions.khr_vulkan_enable2 = true;
+    // lets the tracker models be moved on to the moment the frame is shown
+    enabled_extensions.khr_convert_timespec_time = available_extensions.khr_convert_timespec_time;
     enabled_extensions.extx_overlay = true;
     if available_extensions.khr_binding_modification && available_extensions.ext_dpad_binding {
         enabled_extensions.khr_binding_modification = true;

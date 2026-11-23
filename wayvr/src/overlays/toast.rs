@@ -33,6 +33,8 @@ pub struct ToastParams {
     pub timeout: f32,
     pub lerp_amount: f32,
     pub animate: bool,
+    /// play the fade-in (false: replacing a toast that is already on screen, no flicker)
+    pub entry: bool,
     pub sound: bool,
     pub topic: ToastTopic,
 }
@@ -60,6 +62,7 @@ impl Toast {
                 lerp_amount: 0.1,
                 timeout: 3.0,
                 animate: true,
+                entry: true,
                 sound: false,
                 topic,
             },
@@ -83,6 +86,11 @@ impl Toast {
 
     pub const fn with_sound(mut self, sound: bool) -> Self {
         self.params.sound = sound;
+        self
+    }
+
+    pub const fn with_entry(mut self, entry: bool) -> Self {
+        self.params.entry = entry;
         self
     }
 
@@ -283,7 +291,8 @@ fn new_toast(toast: BakedToast, app: &mut AppState) -> Option<OverlayWindowConfi
             ));
         }
 
-        // separator scale
+        // entry animations (skipped when the toast only updates a visible one)
+        if toast.params.entry {
         Animation::effect_scale(
             id_rect_separator,
             AnimationDuration::Seconds(1.0),
@@ -341,6 +350,7 @@ fn new_toast(toast: BakedToast, app: &mut AppState) -> Option<OverlayWindowConfi
         )
         .delayed(AnimationStartDelay::Seconds(0.3))
         .submit_l(&mut panel.layout);
+        }
     }
 
     panel

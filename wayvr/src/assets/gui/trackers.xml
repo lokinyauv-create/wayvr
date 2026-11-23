@@ -12,33 +12,32 @@
   </template>
 
   <elements>
-    <!-- Slides out of the watch (see overlays/trackers.rs). Talks to the fbt-calibrator program -->
+    <!-- Slides out of the watch (see overlays/trackers.rs). Talks to the fbt-calibrator program.
+         Everything is automatic now (2026-11-14): calibrating in VRChat is all she does; only two switches here. -->
     <div padding="32" interactable="0" flex_direction="column" gap="8">
-      <div flex_direction="column" gap="8" min_width="300">
+      <div flex_direction="column" gap="8" width="360">
         <rectangle macro="decorative_rect" flex_direction="column" gap="6">
           <label text="Калібрування трекерів" size="20" weight="bold" color="on_background" />
-          <label text="Програма калібрування не запущена" _source="trackers" _display="status" size="16" color="on_background_variant" />
-          <label text="" _source="trackers" _display="override" size="16" weight="bold" color="tertiary" />
+          <label text="Калібруйся у VRChat — усе інше автоматично" size="14" wrap="1" color="on_background_variant" />
+          <label text="Програма калібрування не запущена" _source="trackers" _display="status" size="16" wrap="1" color="on_background_variant" />
+          <label text="" _source="trackers" _display="override" size="16" weight="bold" wrap="1" color="tertiary" />
         </rectangle>
 
         <rectangle macro="decorative_rect" flex_direction="column" gap="6">
           <label text="Світиться — увімкнено" size="14" color="on_background_variant" align="center" />
-          <TrackerButton cmd="override" text="VRChat: у будь-якій позі (30 с)" />
-          <TrackerButton cmd="toggle tpose" text="Калібрування Т-позою" />
-          <TrackerButton cmd="toggle dots" text="Кульки на трекерах" />
+          <TrackerButton cmd="toggle enabled" text="Наша калібровка (вимкни — порівняти)" />
+          <TrackerButton cmd="toggle dots" text="Моделі трекерів" />
         </rectangle>
 
+        <!-- 2026-11-21: avatar legs spread after calibration; no way to read the avatar's own foot distance -->
         <rectangle macro="decorative_rect" flex_direction="column" gap="6">
-          <label text="Відстань між ногами" size="14" color="on_background_variant" align="center" />
+          <label text="Ноги аватара після калібрування" size="16" weight="bold" color="on_background" />
           <div flex_direction="row" gap="6">
-            <TrackerButton cmd="stance -2" text="◀ Ближче" />
-            <TrackerButton cmd="stance +2" text="Ширше ▶" />
+            <TrackerButton cmd="feet closer" text="Ближче" />
+            <TrackerButton cmd="feet wider" text="Ширше" />
           </div>
-          <label text="" _source="trackers" _display="stance" size="14" color="on_background_variant" align="center" />
-        </rectangle>
-
-        <rectangle macro="decorative_rect" flex_direction="column" gap="6">
-          <TrackerButton cmd="reset" text="Скинути калібрування" />
+          <label text="" _source="trackers" _display="stance" size="14" wrap="1" color="on_background_variant" align="center" />
+          <label text="Потім відкалібруйся у VRChat ще раз" size="14" wrap="1" color="on_background_variant" align="center" />
         </rectangle>
       </div>
     </div>

@@ -112,6 +112,15 @@ impl Layout {
             });
         }
 
+        if key == "TOOLS" {
+            return Some(KeyData {
+                label: vec!["clip".into()],
+                button_state: KeyButtonData::Tools,
+                cap_type: KeyCapType::Special,
+                case_pair: None,
+            });
+        }
+
         if key == "DESK_MODE" {
             return Some(KeyData {
                 label: vec!["Стіл".into()],

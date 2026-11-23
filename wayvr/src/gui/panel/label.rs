@@ -217,6 +217,7 @@ pub(super) fn setup_custom_label<S: 'static>(
                 "status" => TrackersDisplay::Status,
                 "override" => TrackersDisplay::Override,
                 "stance" => TrackersDisplay::Stance,
+                "mount" => TrackersDisplay::Mount,
                 unk => {
                     log_invalid_attrib(parser_state, TAG, "_display", unk);
                     return;
@@ -420,6 +421,7 @@ enum TrackersDisplay {
     Status,
     Override,
     Stance,
+    Mount,
 }
 
 fn trackers_on_tick(
@@ -441,18 +443,27 @@ fn trackers_on_tick(
                     lines.push("Драйвер не працює — перезапусти SteamVR".to_string());
                 }
                 if s.trackers.is_empty() {
-                    lines.push("Ще не відкалібровано. Т-поза: ноги разом, руки в сторони".to_string());
+                    lines.push("Ще не відкалібровано — відкалібруйся у VRChat".to_string());
                 }
                 for t in &s.trackers {
                     lines.push(format!("{} {}", if t.ok { "●" } else { "○" }, t.role));
                 }
+                if let Some(place) = &s.waist_place {
+                    lines.push(format!("Трекер на поясі: {place}"));
+                }
                 lines.join("\n")
             }
-            TrackersDisplay::Override => match s.override_left {
-                Some(left) => format!("Трекери в Т-позі ще {left} с — калібруйся у VRChat"),
-                None => String::new(),
+            TrackersDisplay::Override => match (s.override_left, &s.note) {
+                (Some(left), _) => format!("Трекери тримаються в Т-позі ще {left} с"),
+                (None, Some(note)) => note.clone(),
+                _ => String::new(),
             },
-            TrackersDisplay::Stance => format!("{} см між ногами", s.stance_cm),
+            TrackersDisplay::Stance => format!("Для цього аватара: {}", s.stance_cm),
+            TrackersDisplay::Mount => match (s.waist_mount.as_deref(), s.waist_angle, s.waist_dist_cm) {
+                (Some("auto") | None, _, _) => "Авто: центр вгадується з голови".to_string(),
+                (_, Some(a), Some(cm)) => format!("Трекер: {a:.0}°, {cm:.0} см від центру тіла"),
+                _ => String::new(),
+            },
         },
     };
     let label = data.obj.get_as_mut::<WidgetLabel>().unwrap();
@@ -466,8 +477,8 @@ mod ping {
     use std::{
         process::{Command, Stdio},
         sync::{
-            Once,
-            atomic::{AtomicI32, Ordering},
+            Mutex, Once,
+            atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
         },
         time::Duration,
     };
@@ -480,25 +491,151 @@ mod ping {
     /// latest ping in whole milliseconds, -1 = no answer
     static LAST_MS: AtomicI32 = AtomicI32::new(-1);
     static START: Once = Once::new();
+    /// the number is the last answering router on the way to the game, not the server itself
+    static APPROX: AtomicBool = AtomicBool::new(false);
+
+    /// when the last answer came (ms since START_AT), so a silent target shows "—"
+    static LAST_ANSWER_MS: AtomicU64 = AtomicU64::new(0);
+    static TARGET: Mutex<String> = Mutex::new(String::new());
+
+    fn now_ms() -> u64 {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    }
 
     pub fn start() {
         START.call_once(|| {
+            // 1) every 2 s: decide what to ping (the game's server, the last router before it, or the internet)
             std::thread::spawn(|| {
                 loop {
-                    let ms = match running_game_pid() {
-                        Some(pid) => game_ping(pid),
-                        None => icmp(INTERNET),
+                    let (target, approx) = match running_game_pid() {
+                        Some(pid) => game_target(pid),
+                        None => (Some(INTERNET.to_string()), false),
                     };
-                    LAST_MS.store(ms, Ordering::Relaxed);
+                    APPROX.store(approx, Ordering::Relaxed);
+                    if let Ok(mut t) = TARGET.lock() {
+                        *t = target.unwrap_or_default();
+                    }
                     std::thread::sleep(Duration::from_secs(2));
+                }
+            });
+            // 2) a continuous ping (4 per second) to that target: the number follows the line live
+            std::thread::spawn(|| {
+                loop {
+                    let target = TARGET.lock().map(|t| t.clone()).unwrap_or_default();
+                    if target.is_empty() {
+                        std::thread::sleep(Duration::from_millis(500));
+                        continue;
+                    }
+                    stream_ping(&target);
                 }
             });
         });
     }
 
+    /// pings `target` 4 times a second for ~10 s (or until the target changes); every answer updates the number
+    fn stream_ping(target: &str) {
+        use std::io::{BufRead, BufReader};
+        let Ok(mut child) = Command::new("ping")
+            .args(["-n", "-c", "40", "-i", "0.25", "-W", "1", target])
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            std::thread::sleep(Duration::from_secs(2));
+            return;
+        };
+        if let Some(out) = child.stdout.take() {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if let Some(ms) = line
+                    .split("time=")
+                    .nth(1)
+                    .and_then(|r| r.split_whitespace().next())
+                    .and_then(|v| v.parse::<f32>().ok())
+                {
+                    LAST_MS.store(ms.round() as i32, Ordering::Relaxed);
+                    LAST_ANSWER_MS.store(now_ms(), Ordering::Relaxed);
+                }
+                let changed = TARGET.lock().map(|t| *t != target).unwrap_or(true);
+                if changed {
+                    break;
+                }
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// what to ping for a game: its server if that answers ICMP, else the last router before it
+    /// (approximate: the real in-game ping cannot be seen from outside); None = nothing to ping
+    fn game_target(pid: u32) -> (Option<String>, bool) {
+        let Ok(out) = Command::new("ss")
+            .args(["-tunpiH"])
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return (None, false);
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let needle = format!("pid={pid},");
+
+        let mut udp_peers: Vec<String> = Vec::new();
+        for line in text.lines() {
+            if !line.starts_with("udp") || !line.contains(&needle) {
+                continue;
+            }
+            let peer = line.split_whitespace().nth(5).unwrap_or("*");
+            let peer_ip = peer.rsplit_once(':').map_or(peer, |(ip, _)| ip).trim_matches(['[', ']']);
+            if is_public(peer_ip) && !udp_peers.iter().any(|p| p == peer_ip) {
+                udp_peers.push(peer_ip.to_string());
+            }
+        }
+
+        for peer in udp_peers.iter().take(3) {
+            if answers_icmp(peer) {
+                return (Some(peer.clone()), false);
+            }
+        }
+        for peer in udp_peers.iter().take(1) {
+            if let Some(hop) = last_hop(peer) {
+                return (Some(hop), true);
+            }
+        }
+        (None, false)
+    }
+
+    /// does the host answer ICMP (cached per host, a router that is silent now may answer later, so rechecked every 30 s)
+    fn answers_icmp(host: &str) -> bool {
+        static CACHE: Mutex<Vec<(String, bool, u64)>> = Mutex::new(Vec::new());
+        let now = now_ms();
+        if let Ok(c) = CACHE.lock() {
+            if let Some((_, ok, at)) = c.iter().find(|(h, _, _)| h == host) {
+                if now.saturating_sub(*at) < 30_000 {
+                    return *ok;
+                }
+            }
+        }
+        let ok = icmp_n(host, 2) >= 0;
+        if let Ok(mut c) = CACHE.lock() {
+            c.retain(|(h, _, _)| h != host);
+            c.push((host.to_string(), ok, now));
+        }
+        ok
+    }
+
     fn icmp(host: &str) -> i32 {
+        icmp_n(host, 1)
+    }
+
+    /// `count` probes, the first answer counts (routers drop many ICMP probes, so one is not enough)
+    fn icmp_n(host: &str, count: u32) -> i32 {
+        let count = count.to_string();
         let Ok(out) = Command::new("ping")
-            .args(["-n", "-c", "1", "-W", "1", host])
+            .args(["-n", "-c", &count, "-i", "0.2", "-W", "1", host])
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
@@ -532,52 +669,55 @@ mod ping {
             || ip == "*")
     }
 
-    /// Ping of one game: ICMP to its UDP server. Many game servers do not answer ICMP and a UDP
-    /// game's real ping cannot be seen from outside, so then there is no number (a wrong one,
-    /// such as the round trip of an unrelated connection, would only mislead).
-    fn game_ping(pid: u32) -> i32 {
-        let Ok(out) = Command::new("ss")
-            .args(["-tunpiH"])
+    /// last router before `target` that answers ICMP (found once per server with mtr, then cached)
+    fn last_hop(target: &str) -> Option<String> {
+        static CACHE: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
+        if let Some((t, hop)) = CACHE.lock().ok()?.as_ref() {
+            if t == target {
+                return hop.clone();
+            }
+        }
+        let out = Command::new("mtr")
+            .args(["-n", "-r", "-c", "3", "-m", "25", "-w", target])
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
-        else {
-            return -1;
-        };
+            .ok()?;
         let text = String::from_utf8_lossy(&out.stdout);
-        let needle = format!("pid={pid},");
-
-        let mut udp_peers: Vec<String> = Vec::new();
+        log::info!("Watch ping: mtr to {target}: {} bytes, status {:?}", text.len(), out.status.code());
+        let mut found = None;
         for line in text.lines() {
-            if !line.starts_with("udp") || !line.contains(&needle) {
+            let mut it = line.split_whitespace();
+            let (Some(num), Some(ip), Some(loss)) = (it.next(), it.next(), it.next()) else {
+                continue;
+            };
+            if !num.ends_with("|--") {
                 continue;
             }
-            let peer = line.split_whitespace().nth(5).unwrap_or("*");
-            let peer_ip = peer.rsplit_once(':').map_or(peer, |(ip, _)| ip).trim_matches(['[', ']']);
-            if is_public(peer_ip) && !udp_peers.iter().any(|p| p == peer_ip) {
-                udp_peers.push(peer_ip.to_string());
+            if ip != target && ip != "???" && is_public(ip) && loss != "100.0%" && loss != "100.0" {
+                found = Some(ip.to_string());
             }
         }
-
-        for peer in udp_peers.iter().take(3) {
-            let ms = icmp(peer);
-            if ms >= 0 {
-                return ms;
-            }
+        log::info!("Watch ping: last answering router {found:?}");
+        if let Ok(mut c) = CACHE.lock() {
+            *c = Some((target.to_string(), found.clone()));
         }
-        -1
+        found
     }
 
     pub fn on_tick(common: &mut event::CallbackDataCommon, data: &mut event::CallbackData) {
         let label = data.obj.get_as_mut::<WidgetLabel>().unwrap();
-        let ms = LAST_MS.load(Ordering::Relaxed);
+        let fresh = now_ms().saturating_sub(LAST_ANSWER_MS.load(Ordering::Relaxed)) < 3000;
+        let ms = if fresh { LAST_MS.load(Ordering::Relaxed) } else { -1 };
+        let tilde = if APPROX.load(Ordering::Relaxed) { "~" } else { "" };
         let (text, color) = if ms < 0 {
             ("пінг —".to_string(), drawing::Color::new(0.60, 0.60, 0.62, 1.))
         } else if ms <= 60 {
-            (format!("пінг {ms} мс"), drawing::Color::new(0.55, 0.84, 0.79, 1.))
+            (format!("пінг {}{ms} мс", tilde), drawing::Color::new(0.55, 0.84, 0.79, 1.))
         } else if ms <= 120 {
-            (format!("пінг {ms} мс"), drawing::Color::new(0.90, 0.78, 0.45, 1.))
+            (format!("пінг {}{ms} мс", tilde), drawing::Color::new(0.90, 0.78, 0.45, 1.))
         } else {
-            (format!("пінг {ms} мс"), drawing::Color::new(0.69, 0.38, 0.38, 1.))
+            (format!("пінг {}{ms} мс", tilde), drawing::Color::new(0.69, 0.38, 0.38, 1.))
         };
         label.set_color(common, wgui::color::WguiColor::Raw(color), true);
         label.set_text(common, Translation::from_raw_text(&text));

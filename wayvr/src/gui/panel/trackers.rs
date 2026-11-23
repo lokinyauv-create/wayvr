@@ -25,9 +25,31 @@ pub struct TrackerStatus {
     pub driver: bool,
     pub trackers: Vec<TrackerInfo>,
     pub override_left: Option<u32>,
+    #[serde(default)]
+    pub waist_left: Option<u32>,
+    #[serde(default)]
+    pub waist_wait: Option<u32>,
+    #[serde(default)]
+    pub note: Option<String>,
     pub tpose: bool,
     pub dots: bool,
+    #[serde(default)]
+    pub voice: bool,
+    #[serde(default)]
+    pub waist_mount: Option<String>,
+    #[serde(default = "on")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub waist_place: Option<String>,
+    #[serde(default)]
+    pub waist_angle: Option<f64>,
+    #[serde(default)]
+    pub waist_dist_cm: Option<f64>,
     pub stance_cm: i32,
+}
+
+fn on() -> bool {
+    true
 }
 
 fn cache_dir() -> PathBuf {

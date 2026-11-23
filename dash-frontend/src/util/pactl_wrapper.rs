@@ -15,6 +15,9 @@ pub struct Volume {
 	pub aux0: Option<VolumeChannel>,
 	pub aux1: Option<VolumeChannel>,
 
+	// Mono devices (e.g. the Valve Index microphone)
+	pub mono: Option<VolumeChannel>,
+
 	// Analog and HDMI devices
 	#[serde(rename = "front-left")]
 	pub front_left: Option<VolumeChannel>,
@@ -149,6 +152,8 @@ pub fn get_sink_volume(sink: &Sink) -> anyhow::Result<f32> {
 	let volume_channel = {
 		if let Some(front_left) = &sink.volume.front_left {
 			front_left
+		} else if let Some(mono) = &sink.volume.mono {
+			mono
 		} else if let Some(aux0) = &sink.volume.aux0 {
 			aux0
 		} else {
@@ -240,6 +245,8 @@ pub fn get_source_volume(source: &Source) -> anyhow::Result<f32> {
 	let volume_channel = {
 		if let Some(front_left) = &source.volume.front_left {
 			front_left
+		} else if let Some(mono) = &source.volume.mono {
+			mono
 		} else if let Some(aux0) = &source.volume.aux0 {
 			aux0
 		} else {

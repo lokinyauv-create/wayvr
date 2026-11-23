@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use glam::{Affine3A, Mat3A, Quat, Vec3, Vec3A, vec3a};
@@ -32,6 +33,7 @@ pub(super) struct PlayspaceMover {
     fix_floor_at: Option<Instant>,
     /// the saved floor/center was put back into Monado after it started
     restored_saved: bool,
+    offset_known: bool,
     /// "Зона лише в грі" (settings): the space can be moved only while a chosen game runs
     gate: wlx_common::playspace_gate::Gate,
     gate_mtime: Option<std::time::SystemTime>,
@@ -51,6 +53,7 @@ impl PlayspaceMover {
             playspace_state: load_playspace_state().unwrap_or_default(),
             fix_floor_at: None,
             restored_saved: false,
+            offset_known: false,
             gate: wlx_common::playspace_gate::load(),
             gate_mtime: wlx_common::playspace_gate::mtime(),
             gate_next_check: Instant::now(),
@@ -132,6 +135,20 @@ impl PlayspaceMover {
         overlays: &mut OverlayWindowManager<OpenXrOverlayData>,
         app: &mut AppState,
     ) {
+        if !self.offset_known
+            && let Some(monado) = &mut app.monado_state
+        {
+            self.offset_known = true;
+            if let Ok(cur) = monado.ipc.get_reference_space_offset(ReferenceSpaceType::Stage) {
+                if let Ok(mut g) = APPLIED.lock() {
+                    *g = Affine3A::from_rotation_translation(
+                        Quat::from(cur.orientation).normalize(),
+                        cur.position.into(),
+                    );
+                }
+            }
+        }
+
         // Monado forgets the floor when it restarts: put the saved one back once (only into a fresh,
         // untouched offset, so a moved space is never overwritten)
         if !self.restored_saved
@@ -630,7 +647,20 @@ impl PlayspaceMover {
     }
 }
 
+/// The space offset Monado has now, as far as we set it (see `offset_now`)
+static APPLIED: Mutex<Affine3A> = Mutex::new(Affine3A::IDENTITY);
+
+/// The stage offset in effect right now. The hands and the headset are located before the space is
+/// moved in a frame, but the layers are put in the space after it: whatever follows a hand has to be
+/// corrected by the change in between, or it trails behind by one step of the move (see `mod.rs`).
+pub(super) fn offset_now() -> Affine3A {
+    APPLIED.lock().map_or(Affine3A::IDENTITY, |g| *g)
+}
+
 fn apply_offset(transform: Affine3A, monado: &mut Monado) {
+    if let Ok(mut g) = APPLIED.lock() {
+        *g = transform;
+    }
     let pose = Pose {
         position: transform.translation.into(),
         orientation: Quat::from_affine3(&transform).into(),
