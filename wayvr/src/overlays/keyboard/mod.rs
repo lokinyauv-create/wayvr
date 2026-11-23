@@ -51,11 +51,14 @@ pub mod builder;
 mod layout;
 mod syslayouts;
 pub mod suggest;
+mod clip;
 mod model_update;
 
 /// Set when the user works with a monitor / mirror: VRChat chat mode then switches off
 /// and the typing goes to the system again
 static CHAT_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static CLIP_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
 /// Mirror of the modifiers the keyboard holds towards the system, and of when Super was latched.
 static KB_MODS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -562,6 +565,14 @@ impl OverlayBackend for KeyboardBackend {
                 );
             }
         }
+        clip::start();
+        let cv = clip::version();
+        if cv != CLIP_SEEN.swap(cv, Ordering::Relaxed) {
+            self.panel().push_event(
+                app,
+                &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+            );
+        }
         // fresh suggestions from the background thread
         let ver = suggest::engine().version();
         if ver != self.panel().state.seen_version {
@@ -869,6 +880,8 @@ enum KeyButtonData {
     Chat(ChatKind),
     /// 0..2 = a suggestion, 3 = "add the word to my dictionary"
     Suggest(usize),
+    /// 0..4 = a clipboard history entry (right click deletes it), 99 = clear the history
+    Clip(usize),
     /// push to talk (Whisper)
     Voice,
 }
@@ -1251,6 +1264,16 @@ fn handle_press(
             }
             play_key_click(app);
         }
+        KeyButtonData::Clip(idx) => {
+            if *idx == 99 {
+                clip::clear();
+            } else if matches!(button.index, wgui::event::MouseButtonIndex::Right) {
+                clip::remove(*idx);
+            } else if let Some(text) = clip::get(*idx) {
+                paste_text(app, keyboard, &text);
+            }
+            play_key_click(app);
+        }
         KeyButtonData::Chat(kind) => {
             match kind {
                 ChatKind::Toggle => {
@@ -1371,6 +1394,14 @@ fn handle_press(
             play_key_click(app);
         }
         KeyButtonData::Macro { verbs } => {
+            // a latched Win/Ctrl/Alt/Shift would turn Ctrl+C into Win+Ctrl+C and the like
+            if keyboard.modifiers != 0 {
+                keyboard.modifiers = 0;
+                if keyboard.ctrl_lock {
+                    keyboard.ctrl_lock = false;
+                }
+                sync_mods(app, keyboard);
+            }
             for (vk, press) in verbs {
                 app.hid_provider
                     .send_key_routed(app.wvr_server.as_mut(), *vk, *press);

@@ -22,6 +22,8 @@ key_sizes:
     - [3, 16.5, 1.5, 2]
     - [2.5, 2.5, 18]
     - [6, 6, 6, 3, 2]
+    - [4, 4, 4, 4, 4, 3]
+    - [2, 2, 2, 2.5, 2, 2, 2, 2, 2, 2, 2.5]
     - [1.5,0.5, 1, 1, 1, 1,0.5,1, 1, 1, 1,0.5,1, 1, 1, 1, 0.5, 1, 1, 1, 0.5, 1, 1, 2]
     - [1,   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2,     0.5, 1, 1, 1, 0.5,    1, 1, 1, 1]
     - [1.5,  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5,  0.5, 1, 1, 1, 0.5,    1, 1, 1, 1]
@@ -39,6 +41,8 @@ main_layout:
     - ["VRCHAT_TOGGLE", "VRCHAT_TEXT", "VRCHAT_CLEAR", "KEYMAP_CYCLE"]
     - ["DESK_PREV", "DESK_NEXT", ~]
     - ["SUGGEST_0", "SUGGEST_1", "SUGGEST_2", "SUGGEST_ADD", "VOICE"]
+    - ["CLIP_0", "CLIP_1", "CLIP_2", "CLIP_3", "CLIP_4", "CLIP_CLEAR"]
+    - ["Copy", "Cut", "Paste", "PasteNF", "SelAll", "Undo", "Redo", "SelL", "SelR", "SelHome", "SelEnd"]
     - ["Escape", ~, "F1", "F2", "F3", "F4", ~, "F5", "F6", "F7", "F8", ~, "F9", "F10", "F11", "F12", ~, "Print", "Scroll", "Pause", ~, "Copy", "Paste", ~]
     - ["Oem3", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N0", "Minus", "Plus", "BackSpace", ~, "Insert", "Home", "Prior", ~, "NumLock", "KP_Divide", "KP_Multiply", "KP_Subtract"]
     - ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "Oem4", "Oem6", "Oem5", ~, "Delete", "End", "Next", ~, "KP_7", "KP_8", "KP_9", "KP_Add"]
@@ -60,12 +64,32 @@ exec_commands:
 macros:
     Copy: [ "LCtrl DOWN", "C", "LCtrl UP" ]
     Paste: [ "LCtrl DOWN", "V", "LCtrl UP" ]
+    Cut: [ "LCtrl DOWN", "X", "LCtrl UP" ]
+    PasteNF: [ "LCtrl DOWN", "LShift DOWN", "V", "LShift UP", "LCtrl UP" ]
+    SelAll: [ "LCtrl DOWN", "A", "LCtrl UP" ]
+    Undo: [ "LCtrl DOWN", "Z", "LCtrl UP" ]
+    Redo: [ "LCtrl DOWN", "LShift DOWN", "Z", "LShift UP", "LCtrl UP" ]
+    SelL: [ "LShift DOWN", "Left", "LShift UP" ]
+    SelR: [ "LShift DOWN", "Right", "LShift UP" ]
+    SelHome: [ "LShift DOWN", "Home", "LShift UP" ]
+    SelEnd: [ "LShift DOWN", "End", "LShift UP" ]
 
 # Custom labels to use.
 # Key: element of main_layout
 # Value: Array of strings. 0th element is the upper row, 1st element is lower row.
 # For empty labels, use [] (do not use ~)
 labels:
+    "Copy":           ["Копіюв."]
+    "Cut":            ["Вирізати"]
+    "Paste":          ["Вставити"]
+    "PasteNF":        ["Вст. без форм."]
+    "SelAll":         ["Все"]
+    "Undo":           ["Скасув."]
+    "Redo":           ["Повтор."]
+    "SelL":           ["⇧ ←"]
+    "SelR":           ["⇧ →"]
+    "SelHome":        ["⇧ Home"]
+    "SelEnd":         ["⇧ End"]
     "DESK_PREV":      ["◀ Стільниця"]
     "DESK_NEXT":      ["Стільниця ▶"]
     "Escape":         ["Esc"]

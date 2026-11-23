@@ -165,6 +165,10 @@ pub(super) fn create_keyboard_panel(
                 KeyButtonData::Suggest(i) => Some(i),
                 _ => None,
             };
+            let clip_idx = match key.button_state {
+                KeyButtonData::Clip(i) if i < 99 => Some(i),
+                _ => None,
+            };
             let chat_kind = match key.button_state {
                 KeyButtonData::Chat(kind) => Some(kind),
                 _ => None,
@@ -354,6 +358,29 @@ pub(super) fn create_keyboard_panel(
                                             common,
                                             Translation::from_raw_text(if shown.is_empty() { " " } else { &shown }),
                                         );
+                                    }
+                                    *k.shown_text.borrow_mut() = shown;
+                                }
+                                Ok(EventResult::Pass)
+                            }
+                        }),
+                    );
+                }
+
+                if let Some(idx) = clip_idx {
+                    // the clipboard history strip
+                    panel.add_event_listener(
+                        widget_id,
+                        EventListenerKind::InternalStateChange,
+                        Box::new({
+                            let k = key_state.clone();
+                            move |common, _data, _app, _state| {
+                                let shown = super::clip::label(idx);
+                                if *k.shown_text.borrow() != shown
+                                    && let Some(child) = k.labels.first()
+                                {
+                                    if let Some(mut label) = common.state.widgets.get_as::<WidgetLabel>(child.id) {
+                                        label.set_text(common, Translation::from_raw_text(&shown));
                                     }
                                     *k.shown_text.borrow_mut() = shown;
                                 }

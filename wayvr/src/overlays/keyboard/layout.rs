@@ -102,6 +102,16 @@ impl Layout {
             });
         }
 
+        if let Some(r) = key.strip_prefix("CLIP_") {
+            let idx = if r == "CLEAR" { 99 } else { r.parse().unwrap_or(0) };
+            return Some(KeyData {
+                label: vec![if idx == 99 { "Очистити".into() } else { " ".to_string() }],
+                button_state: KeyButtonData::Clip(idx),
+                cap_type: KeyCapType::Other,
+                case_pair: None,
+            });
+        }
+
         if key == "VOICE" {
             return Some(KeyData {
                 label: vec!["Голос".into()],
