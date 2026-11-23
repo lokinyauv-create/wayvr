@@ -145,6 +145,9 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
     let frame_timeout = 2 * (1000.0 / refresh_rate).floor() as u32;
 
     let mut next_device_update = Instant::now();
+    let mut hmd_placed = false;
+    let mut hmd_steady = 0u32;
+    let mut hmd_last: Option<glam::Vec3A> = None;
     let mut frame_stats = FrameStatsSampler::new();
     let mut due_tasks = VecDeque::with_capacity(4);
 
@@ -266,6 +269,22 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             &mut app,
         );
         app.input_state.post_update(&app.session);
+
+        // same as under Monado: the first placement waits until the head pose is real and steady
+        // (about half a second), then everything is placed around the real head
+        if !hmd_placed {
+            let hmd = app.input_state.hmd;
+            let sane = hmd.translation.is_finite()
+                && hmd.translation.y > 0.3
+                && (hmd.matrix3.determinant() - 1.0).abs() < 0.05
+                && hmd_last.is_none_or(|p: glam::Vec3A| p.distance(hmd.translation) < 0.05);
+            hmd_last = Some(hmd.translation);
+            hmd_steady = if sane { hmd_steady + 1 } else { 0 };
+            if hmd_steady >= 45 {
+                hmd_placed = true;
+                overlays.place_for_hmd(&mut app);
+            }
+        }
 
         if app
             .input_state
