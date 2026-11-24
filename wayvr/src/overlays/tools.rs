@@ -78,9 +78,16 @@ pub fn gen_xml(mode: u8, clips: &[String]) -> String {
 <rectangle width="640" height="520" color="background" border="2" border_color="outline" round="12" padding="10" gap="8" flex_direction="column">
 <div gap="6" align_items="center">"#,
     );
-    x.push_str(&icon_button("clip", "::ToolsMode 0", "Буфер обміну", false));
-    x.push_str(&icon_button("symbols", "::ToolsMode 1", "Цифри та символи", false));
-    x.push_str(&icon_button("emoji", "::ToolsMode 2", "Емодзі", false));
+    for (m, icon, label, tip) in [
+        (0, "clip", "Буфер", "Буфер обміну"),
+        (1, "symbols", "123 Символи", "Цифри та символи"),
+        (2, "emoji", "Смайли", "Смайли та значки"),
+    ] {
+        let active = if mode == m { r#" color="primary" "# } else { "" };
+        x.push_str(&format!(
+            r#"<Button macro="tb" _release="::ToolsMode {m}" tooltip_str="{tip}" tooltip_side="bottom" gap="6"{active}><sprite width="28" height="28" src_builtin="@/keyboard/{icon}.svg" /><label text="{label}" size="19" weight="bold" /></Button>"#
+        ));
+    }
     x.push_str(r#"<div flex_grow="1" />"#);
     x.push_str(&icon_button("close", "::OverlayToggle kbd-tools", "Закрити", true));
     x.push_str("</div><div flex_direction=\"column\" flex_grow=\"1\" gap=\"4\">");

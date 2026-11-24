@@ -648,6 +648,15 @@ impl OverlayBackend for KeyboardBackend {
         }
         clip::start();
         repeat_tick(app);
+        {
+            // the number of the current desktop, refreshed every two seconds while the keyboard is shown
+            static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+            let mut last = LAST.lock().unwrap();
+            if last.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(2)) {
+                *last = Some(std::time::Instant::now());
+                desk_run(None);
+            }
+        }
         let dv = DESK_VER.load(Ordering::Relaxed);
         if dv != DESK_SEEN.swap(dv, Ordering::Relaxed) {
             self.panel().push_event(

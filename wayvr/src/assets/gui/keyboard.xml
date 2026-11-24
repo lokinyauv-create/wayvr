@@ -126,7 +126,7 @@
 
   <!-- A screen with a shortened connector name, e.g. "H1" for HDMI-A-1 or "D2" for DP-2 -->
   <template name="Screen">
-    <Button macro="button_style" id="overlay_${idx}" tooltip_str="${name}" _context_name="${name}" _press_left="::ContextMenuOpen menu_screen" _press_right="::OverlayToggle ${name}">
+    <Button macro="button_style" id="overlay_${idx}" tooltip_str="${title}" _context_name="${name}" _press_left="::ContextMenuOpen menu_screen" _press_right="::OverlayToggle ${name}">
       <sprite width="38" height="38" src_builtin="@/edit/screen.svg" />
       <div position="absolute" margin_top="-7" margin_left="-1">
         <label text="${display}" size="~text_size" weight="bold" parent_color="background" />
@@ -236,10 +236,22 @@
 
           <VerticalSeparator />
 
-          <div id="sets_root" flex_direction="row" gap="6">
+          <div id="desk_root" flex_direction="row" gap="4" align_items="center">
+            <Button macro="button_style" _press="::ShellExec $HOME/.local/bin/wayvr-desk prev" tooltip_str="Попередня стільниця">
+              <label text="◀" size="22" weight="bold" />
+            </Button>
+            <Button macro="button_style" _press="::ShellExec qdbus-qt6 org.kde.kglobalaccel /component/kwin invokeShortcut Overview" tooltip_str="Огляд усіх стільниць">
+              <label id="desk_label" text="Стільниця" size="19" weight="bold" />
+            </Button>
+            <Button macro="button_style" _press="::ShellExec $HOME/.local/bin/wayvr-desk next" tooltip_str="Наступна стільниця">
+              <label text="▶" size="22" weight="bold" />
+            </Button>
           </div>
 
           <VerticalSeparator />
+
+          <div id="sets_root" flex_direction="row" gap="6">
+          </div>
 
           <div id="clock_root">
             <Clock />

@@ -87,6 +87,24 @@ pub(super) fn create_keyboard_panel(
         Rc::default();
     let has_altgr = keymap.as_ref().is_some_and(|m| XkbKeymap::show_altgr(m));
 
+    // «Стільниця N» in the top strip
+    if let Ok(label_id) = panel.parser_state.get_widget_id("desk_label") {
+        panel.add_event_listener(
+            label_id,
+            EventListenerKind::InternalStateChange,
+            Box::new(move |common, _data, _app, _state| {
+                let n = super::DESK_NUM.load(std::sync::atomic::Ordering::Relaxed);
+                if let Some(mut label) = common.state.widgets.get_as::<WidgetLabel>(label_id) {
+                    label.set_text(
+                        common,
+                        Translation::from_raw_text(&if n > 0 { format!("Стільниця {n}") } else { "Стільниця".to_string() }),
+                    );
+                }
+                Ok(EventResult::Pass)
+            }),
+        );
+    }
+
     for row in 0..layout.key_sizes.len() {
         let (div, _) = panel.layout.add_child(
             root,

@@ -70,20 +70,15 @@ impl OverlayList {
                 layout.remove_children(apps_root);
                 self.overlay_buttons.clear();
 
+                let mut screen_n = 0;
                 for (i, meta) in metas.iter().enumerate() {
                     let mut params = TemplateParams::new();
 
                     let (template, root) = match meta.category {
                         OverlayCategory::Screen => {
-                            params.insert_rc(
-                                "display",
-                                format!(
-                                    "{}{}",
-                                    (*meta.name).chars().next().unwrap_or_default(),
-                                    (*meta.name).chars().last().unwrap_or_default()
-                                )
-                                .into(),
-                            );
+                            screen_n += 1;
+                            params.insert_rc("display", screen_n.to_string().into());
+                            params.insert_rc("title", format!("Монітор {screen_n}").into());
                             ("Screen", panels_root)
                         }
                         _ => {

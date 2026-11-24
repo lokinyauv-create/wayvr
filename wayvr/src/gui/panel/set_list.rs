@@ -44,7 +44,8 @@ impl SetList {
                 layout.remove_children(sets_root);
                 self.set_buttons.clear();
 
-                for i in 0..*num_sets {
+                // the buttons «go to set N» are not shown any more (sets stay in the code)
+                for i in 0..(*num_sets).min(0) {
                     let mut params = TemplateParams::new();
                     params.insert_rc("idx", i.to_string().into());
                     params.insert_rc("display", (i + 1).to_string().into());
