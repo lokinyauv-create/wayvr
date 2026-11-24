@@ -26,16 +26,10 @@ impl InputBlocker {
     }
 
     pub fn update(&mut self, app: &mut AppState) {
+        let should_block_inputs = (0..2).any(|i| crate::backend::input::wants_block_game_input(app, i));
         let Some(monado) = &mut app.monado_state else {
             return; // monado not available
         };
-
-        let should_block_inputs = app
-            .input_state
-            .pointers
-            .iter()
-            .any(|p| p.interaction.should_block_input)
-            && app.session.config.block_game_input;
 
         let should_block_poses = app
             .input_state

@@ -152,11 +152,8 @@ impl OpenVrInputSource {
         system: &mut SystemManager,
         app: &mut AppState,
     ) {
-        let should_block_input_left = app.input_state.pointers[0].interaction.should_block_input
-            && app.session.config.block_game_input;
-
-        let should_block_input_right = app.input_state.pointers[1].interaction.should_block_input
-            && app.session.config.block_game_input;
+        let should_block_input_left = crate::backend::input::wants_block_game_input(app, 0);
+        let should_block_input_right = crate::backend::input::wants_block_game_input(app, 1);
 
         let aas_left = ActiveActionSet(ovr_overlay::sys::VRActiveActionSet_t {
             ulActionSet: self.set_hnd.0,

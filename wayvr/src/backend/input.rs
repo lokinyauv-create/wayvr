@@ -778,7 +778,26 @@ fn handle_no_hit<O>(
     }
 }
 
+/// Should the game's input be blocked because of this pointer? With `block_game_input_on_click_only`
+/// merely hovering an overlay blocks nothing (walking with the left stick keeps working); the block
+/// starts with a button press, a grab or a scroll of that hand.
+pub fn wants_block_game_input(app: &AppState, idx: usize) -> bool {
+    let cfg = &app.session.config;
+    let p = &app.input_state.pointers[idx];
+    if !cfg.block_game_input || !p.interaction.should_block_input {
+        return false;
+    }
+    if !cfg.block_game_input_on_click_only {
+        return true;
+    }
+    let scrolling = (idx == 1 || cfg.scroll_with_left_stick) && (p.now.scroll_x.abs() > 0.1 || p.now.scroll_y.abs() > 0.1);
+    p.now.click || p.now.grab || p.now.alt_click || p.now.click_modifier_right || p.now.click_modifier_middle || scrolling
+}
+
 fn handle_scroll<O>(hit: &PointerHit, hovered: &mut OverlayWindowData<O>, app: &mut AppState) {
+    if hit.pointer == 0 && !app.session.config.scroll_with_left_stick {
+        return; // the left stick belongs to the game (walking)
+    }
     let pointer = &mut app.input_state.pointers[hit.pointer];
     if pointer.now.scroll_x.abs() <= 0.1 && pointer.now.scroll_y.abs() <= 0.1 {
         return;

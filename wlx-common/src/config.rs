@@ -438,6 +438,15 @@ pub struct GeneralConfig {
 	#[serde(default = "def_true")]
 	pub block_game_input_ignore_watch: bool,
 
+	/// the game keeps the stick and the buttons while a pointer only hovers an overlay: its input is
+	/// blocked only while a button is pressed (so walking with the left stick keeps working)
+	#[serde(default = "def_true")]
+	pub block_game_input_on_click_only: bool,
+
+	/// the left stick scrolls overlays (off: it is left to the game, e.g. for walking)
+	#[serde(default)]
+	pub scroll_with_left_stick: bool,
+
 	#[serde(default = "def_true")]
 	pub block_poses_on_kbd_interaction: bool,
 
