@@ -18,6 +18,12 @@ pub struct WayVRProcess {
     pub icon: Option<Arc<str>>,
 
     pub userdata: HashMap<String, String>,
+
+    pub started: std::time::Instant,
+    /// set when the process has ended
+    pub exit_code: Option<i32>,
+    /// last lines the program wrote to stderr/stdout
+    pub output_tail: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
 }
 
 #[derive(Debug)]
@@ -116,7 +122,12 @@ fn get_process_env_value(pid: i32, key: &str) -> anyhow::Result<Option<String>> 
 impl WayVRProcess {
     fn is_running(&mut self) -> bool {
         match self.child.try_wait() {
-            Ok(Some(_exit_status)) => false,
+            Ok(Some(exit_status)) => {
+                if self.exit_code.is_none() {
+                    self.exit_code = Some(exit_status.code().unwrap_or(-1));
+                }
+                false
+            }
             Ok(None) => true,
             Err(e) => {
                 // this shouldn't happen

@@ -95,8 +95,8 @@ pub struct TickParams<'a> {
     pub hid_wrapper: &'a mut HidWrapper,
 }
 
-pub fn gen_args_vec(input: &str) -> Vec<&str> {
-    input.split_whitespace().collect()
+pub fn gen_args_vec(input: &str) -> Vec<String> {
+    wlx_common::desktop_finder::split_args(input)
 }
 
 pub fn gen_env_vec(input: &[String]) -> Vec<(&str, &str)> {
@@ -226,7 +226,8 @@ impl Connection {
         serial: ipc::Serial,
         packet_params: packet_client::WvrProcessLaunchParams,
     ) -> anyhow::Result<()> {
-        let args_vec = gen_args_vec(&packet_params.args);
+        let args_owned = gen_args_vec(&packet_params.args);
+        let args_vec: Vec<&str> = args_owned.iter().map(String::as_str).collect();
         let env_vec = gen_env_vec(&packet_params.env);
 
         let res = params.wvr_server.spawn_process(

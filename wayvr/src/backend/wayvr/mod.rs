@@ -1,6 +1,7 @@
 pub mod client;
 mod comp;
 pub mod hit_test;
+pub mod launch;
 mod image_importer;
 mod input_capture;
 pub mod process;
@@ -315,9 +316,38 @@ impl WvrServerState {
     pub fn tick_events(app: &mut AppState) -> anyhow::Result<Vec<TickTask>> {
         let mut tasks: Vec<TickTask> = Vec::new();
 
+        for (title, text) in launch::take_notes() {
+            crate::overlays::toast::Toast::new(
+                wlx_common::overlays::ToastTopic::System,
+                Some(wgui::i18n::Translation::from_raw_text_string(title)),
+                wgui::i18n::Translation::from_raw_text_string(text),
+            )
+            .with_timeout(9.0)
+            .submit(app);
+        }
+        let relaunches = launch::take_relaunches();
+
         let Some(wvr_server) = app.wvr_server.as_mut() else {
             return Ok(tasks);
         };
+
+        for r in relaunches {
+            let args: Vec<&str> = r.args.iter().map(String::as_str).collect();
+            let env: Vec<(&str, &str)> = r.env.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            if let Err(e) = wvr_server.spawn_process(
+                &r.app_name,
+                &r.exec_path,
+                &args,
+                &env,
+                r.resolution,
+                r.pos_mode,
+                None,
+                r.icon.as_deref(),
+                r.userdata.clone(),
+            ) {
+                log::error!("relaunch of '{}' failed: {e:#}", r.app_name);
+            }
+        }
 
         app.ipc_server.tick(&mut ipc_server::TickParams {
             wvr_server,
@@ -337,6 +367,10 @@ impl WvrServerState {
         }
 
         for p_handle in &to_remove {
+            if let Some(process::Process::Managed(p)) = wvr_server.processes.get(*p_handle) {
+                let had_window = wvr_server.process_overlays.contains_key(p_handle);
+                launch::process_ended(p, had_window);
+            }
             wvr_server.processes.remove(*p_handle);
             wvr_server.process_removed(&mut app.tasks, *p_handle);
         }
@@ -1257,7 +1291,21 @@ impl WvrServerState {
             cmd.env(e.0, e.1);
         }
 
-        let child = cmd.spawn().context("Failed to spawn child process")?;
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+
+        log::info!(
+            "launch '{app_name}': {exec_path} {args:?} cwd={working_dir:?} extra env={env:?} WAYLAND_DISPLAY={} DISPLAY={}",
+            self.manager.wayland_env.wayland_display_num_string(),
+            self.manager.wayland_env.display_num_string()
+        );
+
+        let mut child = cmd
+            .spawn()
+            .with_context(|| format!("Failed to start {exec_path}"))
+            .inspect_err(|e| log::error!("launch '{app_name}' failed: {e:#}"))?;
+        let output_tail = launch::watch_output(app_name, &mut child);
 
         let handle = self
             .processes
@@ -1276,6 +1324,9 @@ impl WvrServerState {
                 icon: icon.map(Arc::from),
                 resolution,
                 pos_mode,
+                started: Instant::now(),
+                exit_code: None,
+                output_tail,
             }));
 
         Ok(handle)

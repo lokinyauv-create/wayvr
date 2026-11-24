@@ -451,7 +451,8 @@ impl DashInterface<AppState> for DashInterfaceLive {
     ) -> anyhow::Result<WvrProcessHandle> {
         let wvr_server = app.wvr_server.as_mut().unwrap();
 
-        let args_vec = gen_args_vec(&params.args);
+        let args_owned = gen_args_vec(&params.args);
+        let args_vec: Vec<&str> = args_owned.iter().map(String::as_str).collect();
         let env_vec = gen_env_vec(&params.env);
 
         if auto_start {

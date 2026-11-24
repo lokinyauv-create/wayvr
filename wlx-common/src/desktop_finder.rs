@@ -23,6 +23,7 @@ struct DesktopEntryOwned {
 	app_name: String,
 	icon_path: Option<String>,
 	categories: Vec<String>,
+	wm_class: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +34,9 @@ pub struct DesktopEntry {
 	pub app_name: Rc<str>,
 	pub icon_path: Option<Rc<str>>,
 	pub categories: Vec<Rc<str>>,
+	/// `StartupWMClass` of the .desktop file: how the app's windows are named on the host desktop
+	#[serde(default)]
+	pub startup_wm_class: Option<Rc<str>>,
 }
 
 impl From<DesktopEntryOwned> for DesktopEntry {
@@ -44,6 +48,7 @@ impl From<DesktopEntryOwned> for DesktopEntry {
 			app_name: value.app_name.into(),
 			icon_path: value.icon_path.map(|x| x.into()),
 			categories: value.categories.into_iter().map(|x| x.into()).collect(),
+			startup_wm_class: value.wm_class.map(|x| x.into()),
 		}
 	}
 }
@@ -206,16 +211,12 @@ impl DesktopFinder {
 					}
 				}
 
-				let (exec_path, exec_args) = match exec.split_once(" ") {
-					Some((left, right)) => (
-						left,
-						right
-							.split(" ")
-							.filter(|arg| !arg.starts_with('%')) // exclude arguments like "%f"
-							.map(String::from)
-							.collect(),
-					),
-					None => (exec, Vec::new()),
+				let (exec_path, exec_args) = match parse_exec(exec) {
+					Some((path, args)) => (path, args.iter().map(|a| quote_arg(a)).collect::<Vec<_>>()),
+					None => {
+						log::debug!("Empty Exec in {}, skipping", file_path);
+						continue;
+					}
 				};
 
 				let Some(app_name) = section.get("Name") else {
@@ -253,6 +254,7 @@ impl DesktopFinder {
 						exec_args: exec_args.join(" "),
 						icon_path,
 						categories: vec_categories,
+						wm_class: section.get("StartupWMClass").map(String::from),
 					},
 				);
 			}
@@ -350,5 +352,154 @@ impl DesktopFinder {
 			move || Self::build_cache(params)
 		});
 		self.bg_task = Some(bg_task);
+	}
+}
+
+/// Splits an `Exec=` line like the Desktop Entry spec says: double quotes, backslash escapes,
+/// field codes (%f %U ...) removed, `%%` is a percent sign. Returns (program, arguments).
+pub fn parse_exec(exec: &str) -> Option<(String, Vec<String>)> {
+	let mut tokens: Vec<String> = Vec::new();
+	let mut cur = String::new();
+	let mut has = false;
+	let mut in_quote = false;
+	let mut chars = exec.trim().chars().peekable();
+	while let Some(c) = chars.next() {
+		match c {
+			'"' => {
+				in_quote = !in_quote;
+				has = true;
+			}
+			'\\' if in_quote => {
+				if let Some(n) = chars.next() {
+					cur.push(n);
+				}
+			}
+			' ' | '\t' if !in_quote => {
+				if has {
+					tokens.push(std::mem::take(&mut cur));
+					has = false;
+				}
+			}
+			_ => {
+				cur.push(c);
+				has = true;
+			}
+		}
+	}
+	if has {
+		tokens.push(cur);
+	}
+
+	// field codes
+	let mut out: Vec<String> = Vec::new();
+	for t in tokens {
+		let mut s = String::new();
+		let mut had_code = false;
+		let mut it = t.chars().peekable();
+		while let Some(c) = it.next() {
+			if c == '%' {
+				match it.next() {
+					Some('%') => s.push('%'),
+					Some(_) => had_code = true,
+					None => {}
+				}
+			} else {
+				s.push(c);
+			}
+		}
+		// "--file=%U" has no value without a file: drop the whole argument
+		if had_code && (s.is_empty() || s.ends_with('=')) {
+			continue;
+		}
+		out.push(s);
+	}
+
+	let mut it = out.into_iter();
+	let program = it.next()?;
+	Some((program, it.collect()))
+}
+
+/// One argument in a form `split_args` reads back
+pub fn quote_arg(a: &str) -> String {
+	if !a.is_empty() && !a.chars().any(|c| c.is_whitespace() || c == '\'' || c == '"' || c == '\\') {
+		return a.to_string();
+	}
+	format!("'{}'", a.replace('\'', "'\\''"))
+}
+
+/// Reads arguments written by `quote_arg` (single and double quotes, backslash escapes)
+pub fn split_args(input: &str) -> Vec<String> {
+	let mut out = Vec::new();
+	let mut cur = String::new();
+	let mut has = false;
+	let mut quote: Option<char> = None;
+	let mut chars = input.chars();
+	while let Some(c) = chars.next() {
+		match (quote, c) {
+			(Some(q), c) if c == q => quote = None,
+			(Some('"'), '\\') => {
+				if let Some(n) = chars.next() {
+					cur.push(n);
+				}
+			}
+			(Some(_), c) => cur.push(c),
+			(None, '\'' | '"') => {
+				quote = Some(c);
+				has = true;
+			}
+			(None, '\\') => {
+				if let Some(n) = chars.next() {
+					cur.push(n);
+					has = true;
+				}
+			}
+			(None, c) if c.is_whitespace() => {
+				if has {
+					out.push(std::mem::take(&mut cur));
+					has = false;
+				}
+			}
+			(None, c) => {
+				cur.push(c);
+				has = true;
+			}
+		}
+	}
+	if has {
+		out.push(cur);
+	}
+	out
+}
+
+#[cfg(test)]
+mod exec_tests {
+	use super::*;
+
+	#[test]
+	fn quoted_program_and_codes() {
+		let (p, a) = parse_exec("\"/usr/bin/claude-desktop-unofficial\" %u").unwrap();
+		assert_eq!(p, "/usr/bin/claude-desktop-unofficial");
+		assert!(a.is_empty());
+	}
+
+	#[test]
+	fn spaces_in_path_and_args() {
+		let (p, a) = parse_exec("\"/opt/My App/run\" --name \"a b\" --url=%U %F").unwrap();
+		assert_eq!(p, "/opt/My App/run");
+		assert_eq!(a, vec!["--name", "a b"]);
+	}
+
+	#[test]
+	fn env_and_percent() {
+		let (p, a) = parse_exec("env GDK_BACKEND=x11 app 100%% %i").unwrap();
+		assert_eq!(p, "env");
+		assert_eq!(a, vec!["GDK_BACKEND=x11", "app", "100%"]);
+	}
+
+	#[test]
+	fn quote_roundtrip() {
+		let args = vec!["--x".to_string(), "a b".to_string(), "it's".to_string(), String::new()];
+		let joined = args.iter().map(|a| quote_arg(a)).collect::<Vec<_>>().join(" ");
+		assert_eq!(split_args(&joined), args);
 	}
 }

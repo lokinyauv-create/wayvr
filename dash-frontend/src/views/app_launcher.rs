@@ -399,15 +399,19 @@ impl View {
 
 		if params.compositor_mode == AppCompositorMode::Native {
 			// This list could be larger, feel free to expand it
-			env.push("QT_QPA_PLATFORM=wayland".into());
-			env.push("GDK_BACKEND=wayland".into());
+			env.push("QT_QPA_PLATFORM=wayland;xcb".into());
+			env.push("GDK_BACKEND=wayland,x11".into());
 			env.push("SDL_VIDEODRIVER=wayland".into());
 			env.push("XDG_SESSION_TYPE=wayland".into());
 			env.push("ELECTRON_OZONE_PLATFORM_HINT=wayland".into());
 		}
 
 		let args = match params.compositor_mode {
-			AppCompositorMode::Cage => format!("-- {} {}", params.application.exec_path, params.application.exec_args),
+			AppCompositorMode::Cage => format!(
+				"-- {} {}",
+				wlx_common::desktop_finder::quote_arg(&params.application.exec_path),
+				params.application.exec_args
+			),
 			AppCompositorMode::Native => params.application.exec_args.to_string(),
 		};
 
