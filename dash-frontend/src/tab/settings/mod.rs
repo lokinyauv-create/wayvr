@@ -34,6 +34,7 @@ mod tab_playspace;
 pub use tab_playspace::pattern_for_exec;
 mod tab_headset;
 mod tab_watch_buttons;
+mod tab_room;
 
 #[derive(Clone)]
 pub(crate) enum Task {
@@ -59,6 +60,7 @@ pub struct TabSettings<T> {
 	controllers: Option<tab_controllers::State>,
 	playspace: Option<tab_playspace::State>,
 	bindings: Option<tab_bindings::State>,
+	room: Option<tab_room::State>,
 
 	tasks: Tasks<Task>,
 	marker: PhantomData<T>,
@@ -103,6 +105,7 @@ impl<T> TabSettings<T> {
 		let playspace = tab_playspace::State::mount(&mut mp, root, frontend.tasks.clone())?;
 		let controllers = tab_controllers::State::mount(&mut mp, root)?;
 		let watch_buttons = tab_watch_buttons::State::mount(&mut mp, root)?;
+		let room = tab_room::State::mount(&mut mp, root)?;
 		fold::make_folders(mp.layout, mp.parser_state, mp.doc_params, root, true)?;
 
 		Ok(Self {
@@ -116,6 +119,7 @@ impl<T> TabSettings<T> {
 			controllers: Some(controllers),
 			playspace: Some(playspace),
 			bindings: Some(bindings),
+			room: Some(room),
 		})
 	}
 
@@ -186,6 +190,11 @@ impl<T> TabSettings<T> {
 			if let Some(kind) = config_change_kind {
 				frontend.interface.config_changed(data, kind);
 			}
+		}
+
+		if let Some(tab) = &mut self.room {
+			let globals = frontend.layout.state.globals.clone();
+			tab.update(&mut frontend.layout, &mut self.state, &doc_params(&globals))?;
 		}
 
 		let mut changed = None;

@@ -1287,6 +1287,13 @@ impl<T> OverlayWindowManager<T> {
 
     #[allow(clippy::unnecessary_wraps)]
     /// Refreshes the list of screens the keyboard can cling to and moves a docked keyboard with its screen.
+    pub fn update_room(&mut self, app: &mut AppState)
+    where
+        T: Default,
+    {
+        crate::overlays::room::update(self, app);
+    }
+
     pub fn update_magnets(&mut self, app: &mut AppState) {
         app.screen_magnets.clear();
         for (_, o) in &mut self.overlays {

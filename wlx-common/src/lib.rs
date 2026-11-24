@@ -20,6 +20,7 @@ pub mod openxr_bindings_schema;
 pub mod openxr_controller_profiles;
 pub mod overlays;
 pub mod palette;
+pub mod room;
 pub mod timestep;
 pub mod watch_buttons;
 pub mod windowing;

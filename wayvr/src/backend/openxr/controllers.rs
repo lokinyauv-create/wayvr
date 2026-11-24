@@ -514,7 +514,18 @@ impl ControllerRenderer {
 
     /// Poses of the trackers to draw (WayVR space); empty unless the calibrator's dots are switched on
     fn tracker_poses(&mut self, app: &AppState, xr: &XrState) -> Vec<Affine3A> {
-        if !crate::gui::panel::trackers::status().is_some_and(|s| s.dots) {
+        let dots = crate::gui::panel::trackers::status().is_some_and(|s| s.dots);
+        if !dots {
+            // the room grid wants the real tracker positions even when the models are not drawn
+            let lead_ns = if xr.instance.exts().khr_convert_timespec_time.is_some() {
+                xr.instance
+                    .now()
+                    .map_or(12_000_000, |now| xr.predicted_display_time.as_nanos() - now.as_nanos())
+            } else {
+                12_000_000
+            };
+            let poses = self.feed.poll(&app.input_state.hmd, lead_ns);
+            wlx_common::room::set_tracker_points(poses.iter().map(|p| p.translation).collect());
             return Vec::new();
         }
         if self.tracker_mesh.is_none() {
@@ -538,7 +549,9 @@ impl ControllerRenderer {
         } else {
             12_000_000
         };
-        self.feed.poll(&app.input_state.hmd, lead_ns)
+        let poses = self.feed.poll(&app.input_state.hmd, lead_ns);
+        wlx_common::room::set_tracker_points(poses.iter().map(|p| p.translation).collect());
+        poses
     }
 
     /// `~/.config/wayvr/trackers/vive-tracker/model.obj` + `model.png` (SteamVR's generic_tracker, in meters)

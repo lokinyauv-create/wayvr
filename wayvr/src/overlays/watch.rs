@@ -74,6 +74,13 @@ fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'static str,
             "Підлога",
             "Виправити підлогу: поклади контролер на підлогу, є 5 секунд",
         ),
+        "room" => (
+            "btn_room",
+            "::RoomToggle",
+            "@/watch/room.svg",
+            "Кімната",
+            "Показати або сховати стіни й меблі кімнати",
+        ),
         "edit" => (
             "btn_edit_mode",
             "::EditToggle",

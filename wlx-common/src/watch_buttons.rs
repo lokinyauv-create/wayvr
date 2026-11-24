@@ -61,6 +61,7 @@ pub const BUILTIN: &[(&str, &str)] = &[
 	("keyboard", "Клавіатура"),
 	("trackers", "Калібрування трекерів"),
 	("fix_floor", "Виправити підлогу (поклади контролер на підлогу)"),
+	("room", "Кімната: показати / сховати стіни й меблі"),
 ];
 
 /// Icon of a built-in button as a dashboard asset, and its short name (as on the watch)
@@ -72,6 +73,7 @@ pub fn builtin_look(id: &str) -> Option<(&'static str, &'static str)> {
 		"keyboard" => ("@/dashboard/watch_keyboard.svg", "Клавіатура"),
 		"trackers" => ("@/dashboard/watch_track.svg", "Трекери"),
 		"fix_floor" => ("@/dashboard/watch_fix-floor.svg", "Підлога"),
+		"room" => ("@/dashboard/watch_room.svg", "Кімната"),
 		_ => return None,
 	})
 }

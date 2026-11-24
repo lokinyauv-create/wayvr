@@ -5,6 +5,7 @@ pub mod edit;
 pub mod keyboard;
 pub mod passthrough;
 pub mod screen;
+pub mod room;
 pub mod toast;
 pub mod tools;
 pub mod trackers;

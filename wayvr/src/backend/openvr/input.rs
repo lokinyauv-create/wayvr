@@ -48,6 +48,8 @@ const INPUT_ANY: InputValueHandle = InputValueHandle(ovr_overlay::sys::k_ulInval
 
 pub(super) struct OpenVrInputSource {
     hands: [OpenVrHandSource; 2],
+    /// device indices of the generic trackers (for the room grid)
+    tracker_idx: Vec<usize>,
     set_hnd: ActionSetHandle,
     click_hnd: ActionHandle,
     grab_hnd: ActionHandle,
@@ -113,6 +115,7 @@ impl OpenVrInputSource {
 
         Ok(Self {
             hands,
+            tracker_idx: Vec::new(),
             set_hnd,
             click_hnd,
             grab_hnd,
@@ -188,6 +191,15 @@ impl OpenVrInputSource {
         if devices[0].bPoseIsValid {
             app.input_state.hmd = devices[0].mDeviceToAbsoluteTracking.to_affine();
         }
+
+        wlx_common::room::set_tracker_points(
+            self.tracker_idx
+                .iter()
+                .filter_map(|i| devices.get(*i))
+                .filter(|d| d.bPoseIsValid)
+                .map(|d| d.mDeviceToAbsoluteTracking.to_affine().translation)
+                .collect(),
+        );
 
         for i in 0..2 {
             let hand = &mut self.hands[i];
@@ -271,6 +283,7 @@ impl OpenVrInputSource {
     pub fn update_devices(&mut self, system: &mut SystemManager, app: &mut AppState) -> bool {
         let old_len = app.input_state.devices.len();
         app.input_state.devices.clear();
+        self.tracker_idx.clear();
         for idx in 0..TrackedDeviceIndex::MAX {
             let device = TrackedDeviceIndex::new(idx as _).unwrap(); // safe
             if !system.is_tracked_device_connected(device) {
@@ -296,6 +309,7 @@ impl OpenVrInputSource {
                     }
                 }
                 ETrackedDeviceClass::TrackedDeviceClass_GenericTracker => {
+                    self.tracker_idx.push(idx as usize);
                     TrackedDeviceRole::Tracker
                 }
                 _ => continue,

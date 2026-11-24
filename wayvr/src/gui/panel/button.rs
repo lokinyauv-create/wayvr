@@ -689,6 +689,21 @@ pub(super) fn setup_custom_button<S: 'static>(
                         .enqueue(TaskType::Playspace(PlayspaceTask::Recenter));
                     Ok(EventResult::Consumed)
                 }),
+                "::RoomToggle" => Box::new(move |_common, data, app, _| {
+                    if !test_button(data) || !test_duration(&button, app) {
+                        return Ok(EventResult::Pass);
+                    }
+                    let on = !wlx_common::room::snapshot().show_all;
+                    wlx_common::room::edit(|d| d.show_all = on);
+                    crate::overlays::toast::Toast::new(
+                        wlx_common::overlays::ToastTopic::System,
+                        Some(wgui::i18n::Translation::from_raw_text("Кімната")),
+                        wgui::i18n::Translation::from_raw_text(if on { "Показую стіни й меблі" } else { "Сховано" }),
+                    )
+                    .with_timeout(2.0)
+                    .submit(app);
+                    Ok(EventResult::Consumed)
+                }),
                 "::PlayspaceFixFloor" => Box::new(move |_common, data, app, _| {
                     if !test_button(data) || !test_duration(&button, app) {
                         return Ok(EventResult::Pass);

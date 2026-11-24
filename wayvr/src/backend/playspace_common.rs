@@ -23,6 +23,7 @@ pub fn shift_world<OverlayData>(
 ) {
     let correction = after.inverse() * before;
     *anchor = correction * *anchor;
+    wlx_common::room::apply_correction(&correction);
 
     overlays.values_mut().for_each(|overlay| {
         let Some(state) = overlay.config.active_state.as_mut() else {
