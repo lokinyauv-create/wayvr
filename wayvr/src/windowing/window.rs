@@ -194,7 +194,7 @@ impl OverlayWindowConfig {
         };
 
         if state.align_to_hmd {
-            realign(
+            realign_upright(
                 &mut state.transform,
                 &app.input_state.hmd,
                 scale,
@@ -261,7 +261,7 @@ impl OverlayWindowConfig {
 
         if state.align_to_hmd || (state.grabbable && hard_reset) {
             let scale = scalar_scale(&cur_transform);
-            realign(
+            realign_upright(
                 &mut state.transform,
                 &app.input_state.hmd,
                 scale,
@@ -272,12 +272,25 @@ impl OverlayWindowConfig {
     }
 }
 
+/// Turns a window to face the head. Manual grabs use this: when the head is tilted sideways
+/// (lying down) the window follows the head's up, like it always did.
 pub fn realign(transform: &mut Affine3A, hmd: &Affine3A, scale: f32, snap_angle: f32) {
+    realign_with(transform, hmd, scale, snap_angle, true);
+}
+
+/// Same, but the window stays upright however the head is tilted (first appearance, resets, following)
+pub fn realign_upright(transform: &mut Affine3A, hmd: &Affine3A, scale: f32, snap_angle: f32) {
+    realign_with(transform, hmd, scale, snap_angle, false);
+}
+
+fn realign_with(transform: &mut Affine3A, hmd: &Affine3A, scale: f32, snap_angle: f32, follow_head_roll: bool) {
     let to_hmd = hmd.translation - transform.translation;
     let up_dir: Vec3A;
 
-    {
-        // (the head's roll is never used: overlays stay upright however the head is tilted)
+    if follow_head_roll && hmd.x_axis.dot(Vec3A::Y).abs() > 0.2 {
+        // head tilted sideways: snap to the head's up
+        up_dir = hmd.y_axis;
+    } else {
         let dot = to_hmd.normalize().dot(hmd.z_axis);
         let z_dist = to_hmd.length();
         let y_dist = (transform.translation.y - hmd.translation.y).abs();
