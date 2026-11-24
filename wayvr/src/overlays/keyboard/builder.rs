@@ -88,9 +88,13 @@ pub(super) fn create_keyboard_panel(
     let has_altgr = keymap.as_ref().is_some_and(|m| XkbKeymap::show_altgr(m));
 
     // «Стільниця N» in the top strip
-    if let Ok(label_id) = panel.parser_state.get_widget_id("desk_label") {
+    // the listener sits on the parent: a listener must not borrow the widget it is registered on
+    if let (Ok(label_id), Ok(root_id)) = (
+        panel.parser_state.get_widget_id("desk_label"),
+        panel.parser_state.get_widget_id("desk_root"),
+    ) {
         panel.add_event_listener(
-            label_id,
+            root_id,
             EventListenerKind::InternalStateChange,
             Box::new(move |common, _data, _app, _state| {
                 let n = super::DESK_NUM.load(std::sync::atomic::Ordering::Relaxed);
