@@ -101,7 +101,7 @@ pub(super) fn create_keyboard_panel(
                 if let Some(mut label) = common.state.widgets.get_as::<WidgetLabel>(label_id) {
                     label.set_text(
                         common,
-                        Translation::from_raw_text(&if n > 0 { format!("Стільниця {n}") } else { "Стільниця".to_string() }),
+                        Translation::from_raw_text(&if n > 0 { format!("Стіл {n}") } else { "Стіл".to_string() }),
                     );
                 }
                 Ok(EventResult::Pass)

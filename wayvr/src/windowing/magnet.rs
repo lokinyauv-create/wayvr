@@ -31,6 +31,37 @@ pub struct KeyboardDock {
     pub local: Affine3A,
 }
 
+static SMOOTH_PREV: std::sync::Mutex<Option<Affine3A>> = std::sync::Mutex::new(None);
+
+/// Forget the smoothing (call when the keyboard is let go)
+pub fn reset_smooth() {
+    *SMOOTH_PREV.lock().unwrap() = None;
+}
+
+/// Moves the shown keyboard towards `target` a little each frame (exponential, ~0.2 s to settle):
+/// no jumps when it enters / leaves the screen's pull or crosses the sticky spots, and the tilt
+/// turns into the docked tilt smoothly instead of snapping.
+pub fn smooth(target: Affine3A, dt: f32) -> Affine3A {
+    let mut prev = SMOOTH_PREV.lock().unwrap();
+    let Some(p) = *prev else {
+        *prev = Some(target);
+        return target;
+    };
+    let k = 1.0 - (-dt.clamp(0.001, 0.05) * 14.0).exp();
+    let scale = scalar_scale(&target);
+    let q_prev = Quat::from_mat3a(&glam::Mat3A::from_cols(p.x_axis.normalize(), p.y_axis.normalize(), p.z_axis.normalize()));
+    let q_target = Quat::from_mat3a(&glam::Mat3A::from_cols(
+        target.x_axis.normalize(),
+        target.y_axis.normalize(),
+        target.z_axis.normalize(),
+    ));
+    let rot = q_prev.slerp(q_target, k);
+    let pos = p.translation.lerp(target.translation, k);
+    let out = Affine3A::from_scale_rotation_translation(Vec3::splat(scale), rot, pos.into());
+    *prev = Some(out);
+    out
+}
+
 pub fn unscaled(t: &Affine3A) -> Affine3A {
     Affine3A::from_cols(
         t.x_axis.normalize(),

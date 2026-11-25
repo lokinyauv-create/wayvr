@@ -1150,9 +1150,12 @@ where
                 let kbd_height = overlay.config.backend.frame_meta().map_or(kbd_width * 0.4, |m| {
                     kbd_width * m.extent[1] as f32 / m.extent[0].max(1) as f32
                 });
-                match magnet::snap(&app.screen_magnets, &overlay_state.transform, kbd_height) {
-                    Some((transform, dock)) => {
-                        overlay_state.transform = transform;
+                // the hand's own transform or the snapped one is the target; what is shown glides to it
+                let snapped = magnet::snap(&app.screen_magnets, &overlay_state.transform, kbd_height);
+                let target = snapped.as_ref().map_or(overlay_state.transform, |(t, _)| *t);
+                overlay_state.transform = magnet::smooth(target, app.delta_time);
+                match snapped {
+                    Some((_, dock)) => {
                         overlay_state.positioning = Positioning::Floating;
                         app.keyboard_dock = Some(dock);
                     }
@@ -1165,6 +1168,7 @@ where
     } else {
         // not now.grab
         pointer.interaction.grabbed = None;
+        magnet::reset_smooth();
         if grab_anchor {
             app.anchor_grabbed = false;
         } else {
