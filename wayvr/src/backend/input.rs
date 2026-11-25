@@ -41,6 +41,22 @@ impl HoverResult {
     }
 }
 
+/// What the battery panel shows, per device: role, charge in whole percent (-1 unknown), charging
+pub fn device_signature(devices: &[TrackedDevice]) -> Vec<(u8, i32, bool)> {
+    devices
+        .iter()
+        .map(|d| (d.role as u8, d.soc.map_or(-1, |s| (s * 100.0).round() as i32), d.charging))
+        .collect()
+}
+
+/// Logs every change of the batteries (what the panel will show)
+pub fn log_battery_changes(old: &[(u8, i32, bool)], new: &[(u8, i32, bool)]) {
+    if old == new {
+        return;
+    }
+    log::info!("battery: devices (role, %, charging) {old:?} -> {new:?}");
+}
+
 pub struct TrackedDevice {
     pub soc: Option<f32>,
     pub charging: bool,

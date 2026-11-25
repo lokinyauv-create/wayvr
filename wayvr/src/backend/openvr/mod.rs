@@ -220,7 +220,7 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             if changed {
                 overlays.devices_changed(&mut app)?;
             }
-            next_device_update = Instant::now() + Duration::from_secs(30);
+            next_device_update = Instant::now() + Duration::from_secs(8);
         }
 
         if let Some(stats) = frame_stats.update(&mut compositor_mgr, &mut system_mgr) {

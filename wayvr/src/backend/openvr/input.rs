@@ -278,7 +278,7 @@ impl OpenVrInputSource {
     }
 
     pub fn update_devices(&mut self, system: &mut SystemManager, app: &mut AppState) -> bool {
-        let old_len = app.input_state.devices.len();
+        let old_sig = crate::backend::input::device_signature(&app.input_state.devices);
         app.input_state.devices.clear();
         self.tracker_idx.clear();
         for idx in 0..TrackedDeviceIndex::MAX {
@@ -302,7 +302,8 @@ impl OpenVrInputSource {
                             self.hands[1].device = Some(device);
                             TrackedDeviceRole::RightHand
                         }
-                        _ => continue,
+                        // a controller that is neither hand (a second pair): listed with its battery
+                        _ => TrackedDeviceRole::Tracker,
                     }
                 }
                 ETrackedDeviceClass::TrackedDeviceClass_GenericTracker => {
@@ -324,7 +325,9 @@ impl OpenVrInputSource {
                 .then(a.soc.unwrap_or(999.).total_cmp(&b.soc.unwrap_or(999.)))
         });
 
-        old_len != app.input_state.devices.len()
+        let new_sig = crate::backend::input::device_signature(&app.input_state.devices);
+        crate::backend::input::log_battery_changes(&old_sig, &new_sig);
+        old_sig != new_sig
     }
 }
 

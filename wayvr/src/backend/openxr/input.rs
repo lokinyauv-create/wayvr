@@ -537,7 +537,7 @@ impl OpenXrInputSource {
             return false; // monado not available
         };
 
-        let old_len = app.input_state.devices.len();
+        let old_sig = crate::backend::input::device_signature(&app.input_state.devices);
         app.input_state.devices.clear();
 
         let roles = [
@@ -569,11 +569,9 @@ impl OpenXrInputSource {
         if let Ok(devices) = monado.ipc.devices() {
             for mut device in devices {
                 if !seen.contains(&device.index) {
-                    let role = if device.name_id >= 4 && device.name_id <= 8 {
-                        TrackedDeviceRole::Tracker
-                    } else {
-                        TrackedDeviceRole::None
-                    };
+                    // trackers, and any other device that reports a battery (a second pair of
+                    // controllers, say): shown in the list, so it is visible when it has charged
+                    let role = TrackedDeviceRole::Tracker;
                     Self::update_device_battery_status(&mut device, role, &mut app.input_state);
                 }
             }
@@ -586,7 +584,9 @@ impl OpenXrInputSource {
                 .then(a.soc.unwrap_or(999.).total_cmp(&b.soc.unwrap_or(999.)))
         });
 
-        old_len != app.input_state.devices.len()
+        let new_sig = crate::backend::input::device_signature(&app.input_state.devices);
+        crate::backend::input::log_battery_changes(&old_sig, &new_sig);
+        old_sig != new_sig
     }
 }
 
