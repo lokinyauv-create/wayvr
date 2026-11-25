@@ -52,6 +52,7 @@ mod layout;
 mod syslayouts;
 pub mod suggest;
 pub mod clip;
+mod topbar_xml;
 
 /// «Стіл» key: while lit, ← → page through the KDE virtual desktops and ↑ opens the overview
 static DESK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -454,6 +455,37 @@ impl KeyboardBackend {
         Ok(true)
     }
 
+    /// The top strip changed: build the panel again (state, language and typed word are carried over)
+    fn rebuild_panels(&mut self, app: &mut AppState) -> anyhow::Result<()> {
+        let (metas, visible) = self.panel().state.overlay_list.last_state();
+        let keymap = self.get_effective_keymap().ok();
+        let old: Vec<KeyboardPanelKey> = self.layout_panels.keys().collect();
+        self.layout_ids.clear();
+        let new_key = self.add_new_keymap(keymap.as_ref(), app)?;
+        self.internal_switch_keymap(new_key);
+        for k in old {
+            if k != new_key {
+                self.layout_panels.remove(k);
+                self.panel_lang.remove(&k);
+            }
+        }
+        let panel = self.panel();
+        if !panel.initialized {
+            panel.init(app)?;
+        }
+        if let Some(m) = metas {
+            let _ = panel.notify(app, crate::windowing::backend::OverlayEventData::OverlaysChanged(m));
+        }
+        if let Some(v) = visible {
+            let _ = panel.notify(app, crate::windowing::backend::OverlayEventData::VisibleOverlaysChanged(v));
+        }
+        panel.push_event(
+            app,
+            &wgui::event::Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 }),
+        );
+        Ok(())
+    }
+
     fn internal_switch_keymap(&mut self, new_key: KeyboardPanelKey) {
         let state_from = self
             .layout_panels
@@ -691,6 +723,16 @@ impl OverlayBackend for KeyboardBackend {
             }
         }
         clip::start();
+        {
+            static TOPBAR_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let tv = wlx_common::topbar::version();
+            let seen = TOPBAR_SEEN.swap(tv, Ordering::Relaxed);
+            if seen != 0 && seen != tv {
+                if let Err(e) = self.rebuild_panels(app) {
+                    log::warn!("keyboard top strip rebuild: {e:?}");
+                }
+            }
+        }
         repeat_tick(app);
         {
             // the number of the current desktop, refreshed every two seconds while the keyboard is shown

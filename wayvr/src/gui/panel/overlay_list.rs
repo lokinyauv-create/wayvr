@@ -24,6 +24,11 @@ pub struct OverlayList {
 }
 
 impl OverlayList {
+    /// The last known overlays and which are visible (to refill a rebuilt strip)
+    pub fn last_state(&self) -> (Option<Rc<[OverlayMeta]>>, Option<Rc<[OverlayID]>>) {
+        (self.last_overlays.clone(), self.last_visible.clone())
+    }
+
     /// Fills everything in again from the last known state, after the buttons were rebuilt
     pub fn refresh(
         &mut self,
@@ -78,7 +83,7 @@ impl OverlayList {
                         OverlayCategory::Screen => {
                             screen_n += 1;
                             params.insert_rc("display", screen_n.to_string().into());
-                            params.insert_rc("title", format!("Монітор {screen_n}").into());
+                            params.insert_rc("title", format!("{} {screen_n}", wlx_common::topbar::monitor_word()).into());
                             ("Screen", panels_root)
                         }
                         _ => {

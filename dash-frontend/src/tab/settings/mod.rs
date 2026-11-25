@@ -36,6 +36,7 @@ mod tab_headset;
 mod tab_watch_buttons;
 mod tab_room;
 mod tab_watch_look;
+mod tab_topbar;
 
 #[derive(Clone)]
 pub(crate) enum Task {
@@ -62,6 +63,7 @@ pub struct TabSettings<T> {
 	playspace: Option<tab_playspace::State>,
 	bindings: Option<tab_bindings::State>,
 	room: Option<tab_room::State>,
+	topbar: Option<tab_topbar::State>,
 
 	tasks: Tasks<Task>,
 	marker: PhantomData<T>,
@@ -107,6 +109,7 @@ impl<T> TabSettings<T> {
 		let controllers = tab_controllers::State::mount(&mut mp, root)?;
 		let watch_buttons = tab_watch_buttons::State::mount(&mut mp, root)?;
 		tab_watch_look::mount(&mut mp, root)?;
+		let topbar = tab_topbar::State::mount(&mut mp, root)?;
 		let room = tab_room::State::mount(&mut mp, root)?;
 		fold::make_folders(mp.layout, mp.parser_state, mp.doc_params, root, true)?;
 
@@ -122,6 +125,7 @@ impl<T> TabSettings<T> {
 			playspace: Some(playspace),
 			bindings: Some(bindings),
 			room: Some(room),
+			topbar: Some(topbar),
 		})
 	}
 
@@ -192,6 +196,11 @@ impl<T> TabSettings<T> {
 			if let Some(kind) = config_change_kind {
 				frontend.interface.config_changed(data, kind);
 			}
+		}
+
+		if let Some(tab) = &mut self.topbar {
+			let globals = frontend.layout.state.globals.clone();
+			tab.update(&mut frontend.layout, &mut self.state, &doc_params(&globals), frontend.interface.general_config(data))?;
 		}
 
 		if let Some(tab) = &mut self.room {

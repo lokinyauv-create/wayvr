@@ -22,6 +22,7 @@ pub mod overlays;
 pub mod palette;
 pub mod room;
 pub mod timestep;
+pub mod topbar;
 pub mod watch_buttons;
 pub mod windowing;
 

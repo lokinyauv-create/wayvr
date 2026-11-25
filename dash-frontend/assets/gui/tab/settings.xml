@@ -59,6 +59,19 @@
     </rectangle>
   </template>
 
+  <!-- one element of the keyboard's top strip: name, shown, up/down, size, delete -->
+  <template name="TopbarRow">
+    <rectangle id="${id}" gap="8" padding="6" round="8" border="2" border_color="${border}" color="background_variant" width="100%" align_items="center">
+      <label text="${title}" weight="bold" min_width="150" />
+      <EditBox id="${id}_name" text="${name}" width="170" />
+      <CheckBox id="${id}_on" text="Показувати" checked="${checked}" />
+      <Button id="${id}_up" width="36" height="36" padding="4" tooltip_str="Вище (лівіше)"><label text="▲" /></Button>
+      <Button id="${id}_down" width="36" height="36" padding="4" tooltip_str="Нижче (правіше)"><label text="▼" /></Button>
+      <Slider id="${id}_sc" width="120" height="24" min_value="0.6" max_value="1.6" step="0.05" value="${scale}" />
+      <Button id="${id}_del" width="36" height="36" padding="4" color="danger" tooltip_str="Прибрати"><label text="✕" /></Button>
+    </rectangle>
+  </template>
+
   <template name="HintText">
     <label text="${text}" size="14" color="on_background_variant" wrap="1" max_width="560" />
   </template>

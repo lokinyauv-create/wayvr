@@ -74,7 +74,20 @@ pub(super) fn create_keyboard_panel(
     );
 
     let kb_layouts: Vec<std::sync::Arc<str>> = state.keymap_switch_layouts.clone();
-    let mut panel = GuiPanel::new_from_template(app, "gui/keyboard.xml", state, params)?;
+    // a customised top strip is built into a generated copy of keyboard.xml
+    let mut params = params;
+    let mut xml_path = "gui/keyboard.xml".to_string();
+    if let Some(xml) = super::topbar_xml::xml(app) {
+        let p = format!(
+            "{}/wayvr-keyboard-topbar.xml",
+            std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into())
+        );
+        if std::fs::write(&p, xml).is_ok() {
+            xml_path = p;
+            params.external_xml = true;
+        }
+    }
+    let mut panel = GuiPanel::new_from_template(app, &xml_path, state, params)?;
 
     let doc_params = new_doc_params(&mut panel);
 

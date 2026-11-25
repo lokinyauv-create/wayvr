@@ -689,14 +689,6 @@ pub(super) fn setup_custom_button<S: 'static>(
                         .enqueue(TaskType::Playspace(PlayspaceTask::Recenter));
                     Ok(EventResult::Consumed)
                 }),
-                "::DockKeyboard" => Box::new(move |_common, data, app, _| {
-                    if !test_button(data) || !test_duration(&button, app) {
-                        return Ok(EventResult::Pass);
-                    }
-                    app.tasks
-                        .enqueue(TaskType::Overlay(OverlayTask::DockKeyboard));
-                    Ok(EventResult::Consumed)
-                }),
                 "::DeskStep" => {
                     let dir = if args.next() == Some("prev") { -1 } else { 1 };
                     Box::new(move |_common, data, app, _| {

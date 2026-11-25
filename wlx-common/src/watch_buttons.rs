@@ -62,7 +62,6 @@ pub const BUILTIN: &[(&str, &str)] = &[
 	("trackers", "Калібрування трекерів"),
 	("fix_floor", "Виправити підлогу (поклади контролер на підлогу)"),
 	("room", "Кімната: показати / сховати стіни й меблі"),
-	("kbd_dock", "Клавіатура до монітора (ставить під монітор, на який дивишся)"),
 	("desk_prev", "◀ Попередня стільниця"),
 	("desk_next", "Наступна стільниця ▶"),
 ];
@@ -77,7 +76,6 @@ pub fn builtin_look(id: &str) -> Option<(&'static str, &'static str)> {
 		"trackers" => ("@/dashboard/watch_track.svg", "Трекери"),
 		"fix_floor" => ("@/dashboard/watch_fix-floor.svg", "Підлога"),
 		"room" => ("@/dashboard/watch_room.svg", "Кімната"),
-		"kbd_dock" => ("@/dashboard/watch_keyboard.svg", "Клав. до монітора"),
 		"desk_prev" => ("@/dashboard/arrow_left.svg", "Стіл ◀"),
 		"desk_next" => ("@/dashboard/arrow_right.svg", "Стіл ▶"),
 		_ => return None,

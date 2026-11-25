@@ -92,7 +92,7 @@ struct WatchState {
 }
 
 /// Built-in watch buttons: element id, action, icon, short name and tooltip
-fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'static str, &'static str, &'static str)> {
+pub(crate) fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'static str, &'static str, &'static str)> {
     Some(match id {
         "center" => (
             "btn_reset_layout",
@@ -128,13 +128,6 @@ fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'static str,
             "@/watch/fix-floor.svg",
             "Підлога",
             "Виправити підлогу: поклади контролер на підлогу, є 5 секунд",
-        ),
-        "kbd_dock" => (
-            "btn_kbd_dock",
-            "::DockKeyboard",
-            "@/watch/keyboard.svg",
-            "Клав. до монітора",
-            "Поставити клавіатуру під монітор, на який дивишся",
         ),
         "desk_prev" => (
             "btn_desk_prev",
