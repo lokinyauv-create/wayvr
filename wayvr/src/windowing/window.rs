@@ -222,6 +222,10 @@ impl OverlayWindowConfig {
             / (app.session.config.watch_view_angle_max - app.session.config.watch_view_angle_min);
         state.alpha += 0.1;
         state.alpha = state.alpha.clamp(0., 1.);
+        if !app.session.config.watch_autohide {
+            state.alpha = 1.0;
+        }
+        state.alpha *= app.session.config.watch_opacity.clamp(0.2, 1.0);
     }
 
     /// Returns true if changes were saved.

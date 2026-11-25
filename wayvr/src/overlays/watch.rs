@@ -26,6 +26,61 @@ pub const WATCH_NAME: &str = "watch";
 pub const WATCH_POS: Vec3 = vec3(-0.03, -0.01, 0.125);
 pub const WATCH_ROT: Quat = Quat::from_xyzw(-0.707_106_6, 0.000_796_361_8, 0.707_106_6, 0.0);
 
+static LOOK_SIG: std::sync::Mutex<Option<[f32; 10]>> = std::sync::Mutex::new(None);
+
+/// The watch's size, wrist, side, offset, tilt from the settings («Годинник»). Applied whenever they change.
+pub fn apply_look<T: Default>(mgr: &mut crate::windowing::manager::OverlayWindowManager<T>, app: &mut AppState) {
+    let c = &app.session.config;
+    let sig = [
+        c.watch_scale,
+        f32::from(u8::from(c.watch_right_hand)),
+        f32::from(u8::from(c.watch_inner_side)),
+        c.watch_offset_x,
+        c.watch_offset_y,
+        c.watch_offset_z,
+        c.watch_tilt_deg,
+        0.0,
+        0.0,
+        0.0,
+    ];
+    {
+        let mut last = LOOK_SIG.lock().unwrap();
+        if *last == Some(sig) {
+            return;
+        }
+        let first = last.is_none();
+        *last = Some(sig);
+        if first && sig[0] == 1.0 && sig[1..7].iter().all(|v| *v == 0.0) {
+            return; // all default: keep the watch exactly as built
+        }
+    }
+    let Some(id) = mgr.lookup(WATCH_NAME) else { return };
+    let (mut pos, mut rot) = (WATCH_POS, WATCH_ROT);
+    if c.watch_inner_side {
+        let rz = Quat::from_rotation_z(std::f32::consts::PI);
+        pos = rz * pos;
+        rot = rz * rot;
+    }
+    if c.watch_right_hand {
+        let m = glam::Mat3::from_diagonal(vec3(-1.0, 1.0, 1.0));
+        pos = m * pos;
+        rot = Quat::from_mat3(&(m * glam::Mat3::from_quat(rot) * m));
+    }
+    pos += vec3(c.watch_offset_x, c.watch_offset_y, c.watch_offset_z);
+    rot *= Quat::from_rotation_x(c.watch_tilt_deg.to_radians());
+    let hand = if c.watch_right_hand { LeftRight::Right } else { LeftRight::Left };
+    let transform = Affine3A::from_scale_rotation_translation(Vec3::ONE * 0.115 * c.watch_scale.clamp(0.3, 2.0), rot, pos);
+    let Some(o) = mgr.mut_by_id(id) else { return };
+    o.config.default_state.transform = transform;
+    o.config.default_state.positioning = Positioning::FollowHand { hand, lerp: 1.0 };
+    if let Some(st) = o.config.active_state.as_mut() {
+        st.positioning = Positioning::FollowHand { hand, lerp: 1.0 };
+        st.saved_transform = None;
+        st.transform = transform;
+    }
+    o.config.dirty = true;
+}
+
 #[derive(Default)]
 struct WatchState {
     device_list: DeviceList,
@@ -73,6 +128,27 @@ fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'static str,
             "@/watch/fix-floor.svg",
             "Підлога",
             "Виправити підлогу: поклади контролер на підлогу, є 5 секунд",
+        ),
+        "kbd_dock" => (
+            "btn_kbd_dock",
+            "::DockKeyboard",
+            "@/watch/keyboard.svg",
+            "Клав. до монітора",
+            "Поставити клавіатуру під монітор, на який дивишся",
+        ),
+        "desk_prev" => (
+            "btn_desk_prev",
+            "::DeskStep prev",
+            "@/watch/home.svg",
+            "Стіл ◀",
+            "Попередня віртуальна стільниця",
+        ),
+        "desk_next" => (
+            "btn_desk_next",
+            "::DeskStep next",
+            "@/watch/home.svg",
+            "Стіл ▶",
+            "Наступна віртуальна стільниця",
         ),
         "room" => (
             "btn_room",

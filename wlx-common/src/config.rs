@@ -396,6 +396,32 @@ pub struct GeneralConfig {
 	#[serde(default = "def_point7")]
 	pub watch_view_angle_max: f32,
 
+	/// size of the watch, 1.0 = normal (settings: 60-160 %)
+	#[serde(default = "def_one")]
+	pub watch_scale: f32,
+	/// the watch sits on the right wrist
+	#[serde(default)]
+	pub watch_right_hand: bool,
+	/// the watch is turned to the inner side of the wrist
+	#[serde(default)]
+	pub watch_inner_side: bool,
+	/// extra offset from the default place, metres (in the hand's own frame)
+	#[serde(default)]
+	pub watch_offset_x: f32,
+	#[serde(default)]
+	pub watch_offset_y: f32,
+	#[serde(default)]
+	pub watch_offset_z: f32,
+	/// tilt about the wrist, degrees
+	#[serde(default)]
+	pub watch_tilt_deg: f32,
+	/// brightest the watch gets, 0.2..1
+	#[serde(default = "def_one")]
+	pub watch_opacity: f32,
+	/// the watch fades away when she does not look at the wrist
+	#[serde(default = "def_true")]
+	pub watch_autohide: bool,
+
 	#[serde(default = "def_osc_port")]
 	pub osc_out_port: u16,
 

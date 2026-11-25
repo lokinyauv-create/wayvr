@@ -1144,24 +1144,8 @@ where
                     app.session.config.snap_angle_deg,
                 );
             }
-            if overlay.config.category == OverlayCategory::Keyboard {
-                // the keyboard clings to the nearest screen and slides along it
-                let kbd_width = scalar_scale(&overlay_state.transform);
-                let kbd_height = overlay.config.backend.frame_meta().map_or(kbd_width * 0.4, |m| {
-                    kbd_width * m.extent[1] as f32 / m.extent[0].max(1) as f32
-                });
-                // the hand's own transform or the snapped one is the target; what is shown glides to it
-                let snapped = magnet::snap(&app.screen_magnets, &overlay_state.transform, kbd_height);
-                let target = snapped.as_ref().map_or(overlay_state.transform, |(t, _)| *t);
-                overlay_state.transform = magnet::smooth(target, app.delta_time);
-                match snapped {
-                    Some((_, dock)) => {
-                        overlay_state.positioning = Positioning::Floating;
-                        app.keyboard_dock = Some(dock);
-                    }
-                    None => app.keyboard_dock = None,
-                }
-            }
+            // (the keyboard no longer clings to screens: the watch button «Клавіатура до монітора» places it)
+            app.keyboard_dock = None;
             overlay.config.pause_movement = true;
             overlay.config.dirty = true;
         }

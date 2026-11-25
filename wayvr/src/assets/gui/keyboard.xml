@@ -237,13 +237,13 @@
           <VerticalSeparator />
 
           <div id="desk_root" flex_direction="row" gap="4" align_items="center">
-            <Button macro="button_style" _press="::ShellExec $HOME/.local/bin/wayvr-desk prev" tooltip_str="Попередня стільниця">
+            <Button macro="button_style" _press="::DeskStep prev" tooltip_str="Попередня стільниця">
               <label text="◀" size="24" weight="bold" />
             </Button>
             <Button macro="button_style" _press="::ShellExec qdbus-qt6 org.kde.kglobalaccel /component/kwin invokeShortcut Overview" tooltip_str="Огляд усіх стільниць" min_width="118" width="118">
               <label id="desk_label" text="Стіл" size="22" weight="bold" color="primary" />
             </Button>
-            <Button macro="button_style" _press="::ShellExec $HOME/.local/bin/wayvr-desk next" tooltip_str="Наступна стільниця">
+            <Button macro="button_style" _press="::DeskStep next" tooltip_str="Наступна стільниця">
               <label text="▶" size="24" weight="bold" />
             </Button>
           </div>

@@ -126,6 +126,8 @@ pub enum OverlayTask {
     ResetOverlay(OverlaySelector),
     /// Bring visible screens and the keyboard in front of the user's gaze
     ResetLayout,
+    /// Put the keyboard under the screen the user looks at (watch button)
+    DockKeyboard,
     ResizeOverlay(OverlaySelector, [u32; 2]),
     DeleteActiveSet,
     ToggleEditMode,

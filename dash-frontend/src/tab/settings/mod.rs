@@ -35,6 +35,7 @@ pub use tab_playspace::pattern_for_exec;
 mod tab_headset;
 mod tab_watch_buttons;
 mod tab_room;
+mod tab_watch_look;
 
 #[derive(Clone)]
 pub(crate) enum Task {
@@ -105,6 +106,7 @@ impl<T> TabSettings<T> {
 		let playspace = tab_playspace::State::mount(&mut mp, root, frontend.tasks.clone())?;
 		let controllers = tab_controllers::State::mount(&mut mp, root)?;
 		let watch_buttons = tab_watch_buttons::State::mount(&mut mp, root)?;
+		tab_watch_look::mount(&mut mp, root)?;
 		let room = tab_room::State::mount(&mut mp, root)?;
 		fold::make_folders(mp.layout, mp.parser_state, mp.doc_params, root, true)?;
 
@@ -280,6 +282,15 @@ pub(crate) enum SettingType {
 	VoiceSilence,
 	AutoCapital,
 	BlockOnClickOnly,
+	WatchScale,
+	WatchRight,
+	WatchInner,
+	WatchOffX,
+	WatchOffY,
+	WatchOffZ,
+	WatchTilt,
+	WatchOpacity,
+	WatchAutohide,
 	ScrollLeftStick,
 	UiAnimationSpeed,
 	UiGradientIntensity,
@@ -294,6 +305,9 @@ impl SettingType {
 			Self::GrabAntiSlip => &mut config.grab_anti_slip,
 			Self::AutoCapital => &mut config.auto_capital,
 			Self::BlockOnClickOnly => &mut config.block_game_input_on_click_only,
+			Self::WatchRight => &mut config.watch_right_hand,
+			Self::WatchInner => &mut config.watch_inner_side,
+			Self::WatchAutohide => &mut config.watch_autohide,
 			Self::ScrollLeftStick => &mut config.scroll_with_left_stick,
 			Self::HapticsEnabled => &mut config.haptics_enabled,
 			Self::HideGrabHelp => &mut config.hide_grab_help,
@@ -311,6 +325,12 @@ impl SettingType {
 			Self::GrabSensitivity => &mut config.grab_sensitivity,
 			Self::HapticsStrength => &mut config.haptics_strength,
 			Self::OverlaySmoothing => &mut config.overlay_smoothing,
+			Self::WatchScale => &mut config.watch_scale,
+			Self::WatchOffX => &mut config.watch_offset_x,
+			Self::WatchOffY => &mut config.watch_offset_y,
+			Self::WatchOffZ => &mut config.watch_offset_z,
+			Self::WatchTilt => &mut config.watch_tilt_deg,
+			Self::WatchOpacity => &mut config.watch_opacity,
 			Self::VoiceSilence => &mut config.voice_silence_s,
 			Self::UiAnimationSpeed => &mut config.ui_animation_speed,
 			Self::UiGradientIntensity => &mut config.ui_gradient_intensity,
@@ -367,6 +387,15 @@ impl SettingType {
 			Self::GrabForce => Err("Сила стиску для захоплення (дотик без тиску не бере): м'яко 0.03 … сильно 0.4"),
 			Self::GrabSensitivity => Err("Чутливість захоплення: легко 0.15 … міцно 0.95 (як у VRChat 0.70)"),
 			Self::EcoMode => Err("Режим економії: рідше оновлювати вікна, поки ти ні на що не наводиш промінь"),
+			Self::WatchScale => Err("Розмір годинника (1.0 = звичайний, 0.6–1.6)"),
+			Self::WatchRight => Err("Годинник на правому зап'ясті (вимкнено — на лівому)"),
+			Self::WatchInner => Err("Годинник із внутрішнього боку зап'ястя"),
+			Self::WatchOffX => Err("Зсув годинника убік, м"),
+			Self::WatchOffY => Err("Зсув годинника від зап'ястя вгору/вниз, м"),
+			Self::WatchOffZ => Err("Зсув годинника вздовж руки, м"),
+			Self::WatchTilt => Err("Нахил годинника, градуси"),
+			Self::WatchOpacity => Err("Яскравість годинника (0.2–1.0)"),
+			Self::WatchAutohide => Err("Годинник зникає, коли не дивишся на зап'ясток"),
 			Self::BlockOnClickOnly => Err("Гра не блокується, поки промінь лише наведений на вікно (ходьба лівим стіком працює); блок — від натискання"),
 			Self::ScrollLeftStick => Err("Лівий стік гортає вікна (вимкнено — лівий стік лишається грі для ходьби)"),
 			Self::AutoCapital => Err("Клавіатура: велика літера після . ! ? і пробілу"),

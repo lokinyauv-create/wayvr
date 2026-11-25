@@ -56,6 +56,7 @@ pub mod clip;
 /// «Стіл» key: while lit, ← → page through the KDE virtual desktops and ↑ opens the overview
 static DESK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static DESK_NUM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DESK_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DESK_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DESK_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
@@ -74,7 +75,50 @@ fn desk_run(dir: Option<&'static str>) {
         {
             DESK_NUM.store(n, Ordering::Relaxed);
         }
+        if let Ok(o) = Command::new("qdbus-qt6")
+            .args(["org.kde.KWin", "/VirtualDesktopManager", "count"])
+            .output()
+            && let Ok(n) = String::from_utf8_lossy(&o.stdout).trim().parse::<u32>()
+        {
+            DESK_COUNT.store(n, Ordering::Relaxed);
+        }
         DESK_VER.fetch_add(1, Ordering::Relaxed);
+    });
+}
+
+/// ◀ / ▶ in the top strip: the number changes at once (computed here), the real switch follows
+pub fn desk_step(dir: i32) {
+    let n = DESK_COUNT.load(Ordering::Relaxed) as i32;
+    let cur = DESK_NUM.load(Ordering::Relaxed) as i32;
+    if n > 0 && cur > 0 {
+        DESK_NUM.store((cur - 1 + dir).rem_euclid(n) as u32 + 1, Ordering::Relaxed);
+        DESK_VER.fetch_add(1, Ordering::Relaxed);
+    }
+    desk_run(Some(if dir < 0 { "prev" } else { "next" }));
+}
+
+/// KWin tells us when the desktop changes (so a switch made elsewhere shows at once too)
+fn desk_watch_start() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| {
+            use std::io::BufRead;
+            let child = Command::new("dbus-monitor")
+                .args([
+                    "--session",
+                    "type='signal',sender='org.kde.KWin',path='/VirtualDesktopManager'",
+                ])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            let Ok(mut child) = child else { return };
+            let Some(out) = child.stdout.take() else { return };
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                if line.contains("currentChanged") || line.contains("current") && line.starts_with("signal") {
+                    desk_run(None);
+                }
+            }
+        });
     });
 }
 
@@ -652,7 +696,8 @@ impl OverlayBackend for KeyboardBackend {
             // the number of the current desktop, refreshed every two seconds while the keyboard is shown
             static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
             let mut last = LAST.lock().unwrap();
-            if last.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(2)) {
+            desk_watch_start();
+            if last.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(10)) {
                 *last = Some(std::time::Instant::now());
                 desk_run(None);
             }

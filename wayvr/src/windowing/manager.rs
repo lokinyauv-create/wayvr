@@ -245,6 +245,7 @@ where
                 }
             }
             OverlayTask::ResetLayout => self.reset_layout(app)?,
+            OverlayTask::DockKeyboard => self.dock_keyboard(app),
             OverlayTask::ResizeOverlay(sel, size) => {
                 let Some(id) = self.id_by_selector(&sel) else {
                     log::warn!("Overlay not found for task: {sel:?}");
@@ -1292,6 +1293,52 @@ impl<T> OverlayWindowManager<T> {
         T: Default,
     {
         crate::overlays::room::update(self, app);
+        crate::overlays::watch::apply_look(self, app);
+    }
+
+    /// Puts the keyboard under the screen she looks at (or the first one) and leaves it there
+    pub fn dock_keyboard(&mut self, app: &mut AppState) {
+        use crate::windowing::magnet;
+        let hmd = app.input_state.hmd;
+        let fwd = -hmd.matrix3.z_axis;
+        let best = app
+            .screen_magnets
+            .iter()
+            .max_by(|a, b| {
+                let da = (a.frame.translation - hmd.translation).normalize().dot(fwd);
+                let db = (b.frame.translation - hmd.translation).normalize().dot(fwd);
+                da.total_cmp(&db)
+            })
+            .map(|m| (m.frame, m.height));
+        let Some((frame, height)) = best else {
+            log::warn!("dock keyboard: no screen is shown");
+            return;
+        };
+        let Some(kbd_id) = self.lookup(KEYBOARD_NAME) else { return };
+        let o = &mut self.overlays[kbd_id];
+        let width = o.config.active_state.as_ref().map_or_else(
+            || scalar_scale(&o.config.default_state.transform),
+            |s| scalar_scale(&s.transform),
+        );
+        let kbd_height = o
+            .config
+            .backend
+            .frame_meta()
+            .map_or(width * 0.4, |m| width * m.extent[1] as f32 / m.extent[0].max(1) as f32);
+        let local = glam::Affine3A::from_scale_rotation_translation(
+            glam::Vec3::splat(width),
+            glam::Quat::from_rotation_x(magnet::TILT_DEG.to_radians()),
+            glam::Vec3::new(0.0, magnet::dock_y(height, kbd_height), 0.02),
+        );
+        if o.config.active_state.is_none() {
+            o.config.activate(app, false);
+        }
+        if let Some(state) = o.config.active_state.as_mut() {
+            state.positioning = Positioning::Floating;
+            state.transform = frame * local;
+            save_transform(state, app);
+            o.config.dirty = true;
+        }
     }
 
     pub fn update_magnets(&mut self, app: &mut AppState) {
