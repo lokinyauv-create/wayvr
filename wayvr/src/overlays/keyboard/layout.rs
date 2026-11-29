@@ -80,10 +80,12 @@ impl Layout {
             "VRCHAT_CLEAR" => Some((ChatKind::Clear, "Стерти з чату")),
             _ => None,
         } {
+            // «erase the sent message» is a small trash icon (shown in chat mode only)
+            let clear = kind.0 == ChatKind::Clear;
             return Some(KeyData {
-                label: vec![kind.1.into()],
+                label: vec![if clear { "trash".into() } else { kind.1.into() }],
                 button_state: KeyButtonData::Chat(kind.0),
-                cap_type: KeyCapType::Other,
+                cap_type: if clear { KeyCapType::Special } else { KeyCapType::Other },
                 case_pair: None,
             });
         }

@@ -19,7 +19,7 @@ row_size: 23
 
 # Specifies the size of each key. The sum of any given row must equal RowSize
 key_sizes:
-    - [3, 16, 2, 2]
+    - [3, 14, 2, 2, 2]
     - [6, 6, 6, 3, 2]
     - [1.5,0.5, 1, 1, 1, 1,0.5,1, 1, 1, 1,0.5,1, 1, 1, 1, 0.5, 1, 1, 1, 0.5, 1, 1, 2]
     - [1,   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2,     0.5, 1, 1, 1, 0.5,    1, 1, 1, 1]
@@ -35,7 +35,7 @@ key_sizes:
 # - macros (defined below)
 # - ~ (null) will leave an empty space with the corresponding size from key_sizes
 main_layout:
-    - ["VRCHAT_TOGGLE", "VRCHAT_TEXT", "KEYMAP_CYCLE", "TOOLS"]
+    - ["VRCHAT_TOGGLE", "VRCHAT_TEXT", "VRCHAT_CLEAR", "KEYMAP_CYCLE", "TOOLS"]
     - ["SUGGEST_0", "SUGGEST_1", "SUGGEST_2", "SUGGEST_ADD", "VOICE"]
     - ["Escape", ~, "F1", "F2", "F3", "F4", ~, "F5", "F6", "F7", "F8", ~, "F9", "F10", "F11", "F12", ~, "Print", "Scroll", "Pause", ~, ~, ~, ~]
     - ["Oem3", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N0", "Minus", "Plus", "BackSpace", ~, "Insert", "Home", "Prior", ~, "NumLock", "KP_Divide", "KP_Multiply", "KP_Subtract"]
