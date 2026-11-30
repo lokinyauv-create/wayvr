@@ -474,18 +474,6 @@ pub(super) fn create_keyboard_panel(
                     );
                 }
 
-                if chat_kind == Some(ChatKind::Clear) {
-                    // the trash icon is there only while the VRChat chat is on
-                    panel.add_event_listener(
-                        widget_id,
-                        EventListenerKind::InternalStateChange,
-                        Box::new(move |common, _data, _app, state| {
-                            common.alterables.set_widget_visible(widget_id, state.chat_mode);
-                            Ok(EventResult::Pass)
-                        }),
-                    );
-                }
-
                 if chat_kind == Some(ChatKind::Text) {
                     // the text typed so far is shown on the keyboard
                     panel.add_event_listener(
