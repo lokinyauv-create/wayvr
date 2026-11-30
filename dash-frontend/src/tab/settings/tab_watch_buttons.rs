@@ -29,7 +29,7 @@ enum Task {
 	MoveTo(String, usize),
 	/// second tap on the picked tile: show or hide it
 	Toggle(String),
-	/// remember the current layout as «mine»
+	/// «Зберегти»: save now and remember this layout as «mine»
 	SaveMine,
 	/// back to «mine» (or to the standard layout when nothing is remembered)
 	ResetDefaults,
@@ -104,8 +104,8 @@ impl State {
 		add_button(
 			mp,
 			c,
-			"Запам'ятати як моє",
-			"Запам'ятати це розташування: «Як за замовчуванням» повертатиме саме його",
+			"Зберегти",
+			"Зберегти це розташування зараз; «Як за замовчуванням» повертатиме саме його",
 			"@/dashboard/check.svg",
 			&tasks,
 			Task::SaveMine,
@@ -171,7 +171,7 @@ impl State {
 					if let Ok(text) = serde_json::to_string_pretty(&mine) {
 						let _ = std::fs::write(mine_path(), text);
 					}
-					continue;
+					// the settings are written to disk too (on any change WayVR saves them at once)
 				}
 				Task::ResetDefaults => match load_mine() {
 					Some(mine) => {

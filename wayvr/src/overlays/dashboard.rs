@@ -548,7 +548,14 @@ impl DashInterface<AppState> for DashInterfaceLive {
     }
 
     fn config_changed(&mut self, data: &mut AppState, kind: ConfigChangeKind) {
-        data.session.config_dirty = true;
+        // written to disk at once: a change is not lost if WayVR stops while the dashboard is open
+        match save_settings(&data.session.config) {
+            Ok(()) => data.session.config_dirty = false,
+            Err(e) => {
+                log::warn!("Could not save settings: {e:?}");
+                data.session.config_dirty = true;
+            }
+        }
 
         match kind {
             ConfigChangeKind::WguiColorPaletteChange => {
