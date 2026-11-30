@@ -61,6 +61,11 @@
     </Button>
   </template>
 
+  <!-- an empty cell of the grid: holds the place, shows nothing -->
+  <template name="TileEmpty">
+    <div width="96" height="72" interactable="0" />
+  </template>
+
   <template name="TileText">
     <Button id="${id}" macro="tile_style" _press="${press}" tooltip_str="${tooltip}" tooltip_side="top">
       <label text="${text}" size="16" weight="bold" align="center" />
@@ -114,7 +119,7 @@
         </rectangle>
 
         <!-- Buttons: built-in ones and the user's own (see wlx_common::watch_buttons) -->
-        <div id="buttons_root" flex_direction="row" flex_wrap="wrap" gap="6" justify_content="start">
+        <div id="buttons_root" flex_direction="row" flex_wrap="wrap" gap="6" justify_content="start" width="402">
           <!-- Will populate tags at runtime -->
         </div>
 

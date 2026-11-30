@@ -1,7 +1,7 @@
 //! "Кнопки годинника": which buttons the watch shows and in what order.
 //! The list itself comes from `wlx_common::watch_buttons` (built-in buttons + the user's own).
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc};
 
 use wgui::{
 	components::{ComponentTrait, button::ComponentButton},
@@ -15,7 +15,7 @@ use wgui::{
 use wlx_common::{
 	config::GeneralConfig,
 	dash_interface::ConfigChangeKind,
-	watch_buttons::{all_buttons, builtin_look, is_shown, plugins_dir},
+	watch_buttons::{GRID_COLUMNS, builtin_look, grid, is_shown, move_to_cell, plugins_dir},
 };
 
 use crate::{
@@ -25,18 +25,18 @@ use crate::{
 
 #[derive(Clone)]
 enum Task {
-	/// put the first button where the second one is
-	MoveTo(String, String),
+	/// put the button into this cell of the grid (a button already there swaps with it)
+	MoveTo(String, usize),
 	/// tap on a tile: show or hide it
 	Toggle(String),
 	ResetDefaults,
 }
 
-/// Which tile is being dragged and which one the pointer is over
+/// Which tile is being dragged and which cell the pointer is over
 #[derive(Default)]
 struct Drag {
-	pressed: Option<String>,
-	hover: Option<String>,
+	pressed: Option<(String, usize)>,
+	hover: Option<usize>,
 	/// pointer position at the press and the tile's place in the grid, to move the floating icon
 	start_pointer: glam::Vec2,
 	start_tile: glam::Vec2,
@@ -56,7 +56,7 @@ impl State {
 		params.insert_str(
 			"text",
 			format!(
-				"Торкнись плитки — показати або сховати (схована тьмяна). Затисни плитку і перетягни на інше місце. Свої кнопки (інші програми теж) — файли .json у {}",
+				"Торкнись плитки — показати або сховати (схована тьмяна). Затисни плитку і перетягни в будь-яку клітинку, навіть порожню: кожна кнопка тримає своє місце. Свої кнопки (інші програми теж) — файли .json у {}",
 				plugins_dir().display()
 			),
 		);
@@ -119,19 +119,7 @@ impl State {
 		for task in self.tasks.drain() {
 			let config = &mut *par.general_config;
 			match task {
-				Task::MoveTo(id, target_id) => {
-					// store the full order, so the move is not undone by buttons added later
-					let mut order: Vec<Arc<str>> = all_buttons(config).into_iter().map(|b| b.id.into()).collect();
-					let (Some(from), Some(to)) = (
-						order.iter().position(|b| **b == *id),
-						order.iter().position(|b| **b == *target_id),
-					) else {
-						continue;
-					};
-					let item = order.remove(from);
-					order.insert(to, item);
-					config.watch_buttons_order = order;
-				}
+				Task::MoveTo(id, cell) => move_to_cell(config, &id, cell),
 				Task::ResetDefaults => {
 					config.watch_buttons_order.clear();
 					config.watch_buttons_hidden.clear();
@@ -177,9 +165,26 @@ fn fill_list(
 
 	let mut floats: Vec<(String, &str, TemplateParams)> = Vec::new();
 	let mut items: Vec<(String, String)> = Vec::new(); // (button id, tile element id)
+	// (cell, element id) of every cell, empty ones included: all of them are drop targets
+	let mut cells: Vec<(usize, String)> = Vec::new();
 
-	for (i, button) in all_buttons(config).into_iter().enumerate() {
+	let mut grid = grid(config);
+	// one more empty row, so a button can go below the others too
+	let rows = grid.len().div_ceil(GRID_COLUMNS) + 1;
+	grid.resize(rows * GRID_COLUMNS, None);
+
+	for (cell, slot) in grid.into_iter().enumerate() {
+		let Some(button) = slot else {
+			let id = format!("watch_empty_{cell}");
+			let mut params = TemplateParams::new();
+			params.insert("id", &id);
+			parser_state.instantiate_template(doc_params, "WatchTileEmpty", layout, list_id, params)?;
+			cells.push((cell, id));
+			continue;
+		};
+		let i = items.len();
 		let id = format!("watch_btn_{i}");
+		cells.push((cell, id.clone()));
 		let shown = is_shown(config, &button.id);
 
 		let mut params = TemplateParams::new();
@@ -233,20 +238,17 @@ fn fill_list(
 		let _ = fid;
 	}
 
-	for (i, (bid, id)) in items.into_iter().enumerate() {
-		let component = parser_state.fetch_component_as::<ComponentButton>(&id)?;
-		let widget_id = component.base().get_id();
-		let float_id = parser_state.get_widget_id(&format!("watch_float_{i}"))?;
-
-		// which tile the pointer is over (the drop target)
+	// which cell the pointer is over (the drop target)
+	for (cell, id) in &cells {
+		let widget_id = parser_state.get_widget_id(id)?;
+		let cell = *cell;
 		layout.add_event_listener::<(), ()>(
 			widget_id,
 			EventListenerKind::MouseEnter,
 			Box::new({
 				let drag = drag.clone();
-				let bid = bid.clone();
 				move |_c, _d, (), ()| {
-					drag.borrow_mut().hover = Some(bid.clone());
+					drag.borrow_mut().hover = Some(cell);
 					Ok(EventResult::Pass)
 				}
 			}),
@@ -256,16 +258,25 @@ fn fill_list(
 			EventListenerKind::MouseLeave,
 			Box::new({
 				let drag = drag.clone();
-				let bid = bid.clone();
 				move |_c, _d, (), ()| {
 					let mut drag = drag.borrow_mut();
-					if drag.hover.as_deref() == Some(&bid) {
+					if drag.hover == Some(cell) {
 						drag.hover = None;
 					}
 					Ok(EventResult::Pass)
 				}
 			}),
 		);
+	}
+	let cell_of: std::collections::HashMap<String, usize> =
+		cells.iter().map(|(c, id)| (id.clone(), *c)).collect();
+
+	for (i, (bid, id)) in items.into_iter().enumerate() {
+		let component = parser_state.fetch_component_as::<ComponentButton>(&id)?;
+		let widget_id = component.base().get_id();
+		let float_id = parser_state.get_widget_id(&format!("watch_float_{i}"))?;
+
+		let cell = cell_of[&id];
 		layout.add_event_listener::<(), ()>(
 			widget_id,
 			EventListenerKind::MousePress,
@@ -274,8 +285,8 @@ fn fill_list(
 				let bid = bid.clone();
 				move |common, data, (), ()| {
 					let mut drag = drag.borrow_mut();
-					drag.pressed = Some(bid.clone());
-					drag.hover = Some(bid.clone());
+					drag.pressed = Some((bid.clone(), cell));
+					drag.hover = Some(cell);
 					if let CallbackMetadata::MouseButton(e) = &data.metadata {
 						drag.start_pointer = e.pos;
 					}
@@ -318,12 +329,12 @@ fn fill_list(
 				let tasks = tasks.clone();
 				move |common, _d, (), ()| {
 					let mut drag = drag.borrow_mut();
-					let Some(from) = drag.pressed.take() else {
+					let Some((from, from_cell)) = drag.pressed.take() else {
 						return Ok(EventResult::Pass);
 					};
 					common.alterables.set_widget_visible(float_id, false);
 					match drag.hover.take() {
-						Some(to) if to != from => tasks.push(Task::MoveTo(from, to)),
+						Some(to) if to != from_cell => tasks.push(Task::MoveTo(from, to)),
 						_ => tasks.push(Task::Toggle(from)),
 					}
 					Ok(EventResult::Pass)

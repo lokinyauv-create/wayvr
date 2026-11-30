@@ -134,10 +134,67 @@ pub fn load_plugins() -> Vec<(String, WatchPlugin)> {
 	plugins
 }
 
-/// Every button there is, in the user's order: first the ones from `watch_buttons_order`,
-/// then the rest (new plugins included) in the default order.
+/// Columns of the button grid on the watch (and in its miniature in the dashboard)
+pub const GRID_COLUMNS: usize = 4;
+
+/// The button grid, cell by cell (row after row, `GRID_COLUMNS` wide). `watch_buttons_order`
+/// lists the cells: "" is an empty cell, and the id of a button that is gone now (a plugin
+/// file removed for a while) keeps its cell empty, so the button gets it back when it returns.
+/// Buttons not placed yet (new plugins) follow in the default order.
+pub fn grid(config: &GeneralConfig) -> Vec<Option<WatchButton>> {
+	let mut rest = default_buttons();
+	let mut cells: Vec<Option<WatchButton>> = config
+		.watch_buttons_order
+		.iter()
+		.map(|id| rest.iter().position(|b| *b.id == **id).map(|pos| rest.remove(pos)))
+		.collect();
+	cells.extend(rest.into_iter().map(Some));
+	cells
+}
+
+/// The cells the watch shows: a hidden button leaves its cell empty, empty cells at the end
+/// are dropped
+pub fn shown_grid(config: &GeneralConfig) -> Vec<Option<WatchButton>> {
+	let mut cells: Vec<Option<WatchButton>> = grid(config)
+		.into_iter()
+		.map(|c| c.filter(|b| is_shown(config, &b.id)))
+		.collect();
+	while matches!(cells.last(), Some(None)) {
+		cells.pop();
+	}
+	cells
+}
+
+/// Puts the button into the cell `cell`; a button already there takes the moved one's cell.
+/// Nothing else moves.
+pub fn move_to_cell(config: &mut GeneralConfig, id: &str, cell: usize) {
+	let mut ids: Vec<std::sync::Arc<str>> = config.watch_buttons_order.clone();
+	for b in default_buttons() {
+		if !ids.iter().any(|i| **i == *b.id) {
+			ids.push(b.id.into());
+		}
+	}
+	let Some(from) = ids.iter().position(|i| **i == *id) else {
+		return;
+	};
+	if cell >= ids.len() {
+		ids.resize(cell + 1, "".into());
+	}
+	ids.swap(from, cell);
+	while ids.last().is_some_and(|i| i.is_empty()) {
+		ids.pop();
+	}
+	config.watch_buttons_order = ids;
+}
+
+/// Every button there is, in the user's order (the grid without its empty cells)
 pub fn all_buttons(config: &GeneralConfig) -> Vec<WatchButton> {
-	let mut rest: Vec<WatchButton> = BUILTIN
+	grid(config).into_iter().flatten().collect()
+}
+
+/// Built-in buttons and then the user's own, in the default order
+fn default_buttons() -> Vec<WatchButton> {
+	BUILTIN
 		.iter()
 		.map(|(id, title)| WatchButton {
 			id: (*id).to_string(),
@@ -149,28 +206,11 @@ pub fn all_buttons(config: &GeneralConfig) -> Vec<WatchButton> {
 			title: plugin.tooltip.clone().unwrap_or_else(|| plugin.name.clone()),
 			plugin: Some(plugin),
 		}))
-		.collect();
-
-	let mut ordered = Vec::with_capacity(rest.len());
-	for id in &config.watch_buttons_order {
-		if let Some(pos) = rest.iter().position(|b| *b.id == **id) {
-			ordered.push(rest.remove(pos));
-		}
-	}
-	ordered.append(&mut rest);
-	ordered
+		.collect()
 }
 
 pub fn is_shown(config: &GeneralConfig, id: &str) -> bool {
 	!config.watch_buttons_hidden.iter().any(|h| &**h == id)
-}
-
-/// The buttons the watch shows, in order
-pub fn shown_buttons(config: &GeneralConfig) -> Vec<WatchButton> {
-	all_buttons(config)
-		.into_iter()
-		.filter(|b| is_shown(config, &b.id))
-		.collect()
 }
 
 #[cfg(test)]
@@ -185,5 +225,31 @@ mod tests {
 		let first: Vec<_> = all_buttons(&config).into_iter().take(5).map(|b| b.id).collect();
 		assert_eq!(first, ["dashboard", "edit", "center", "keyboard", "trackers"]);
 		assert!(wgui::palette::PALETTES.iter().any(|(name, _)| *name == "Lokinya"));
+	}
+
+	fn ids(cells: &[Option<WatchButton>]) -> Vec<&str> {
+		cells.iter().map(|c| c.as_ref().map_or("", |b| b.id.as_str())).collect()
+	}
+
+	#[test]
+	fn cells_keep_their_place() {
+		let mut config: GeneralConfig = serde_json::from_str("{}").unwrap();
+		// into an empty cell far away: the cells between stay empty, nothing else moves
+		let far = grid(&config).len() + 3;
+		move_to_cell(&mut config, "center", far);
+		let g = grid(&config);
+		assert_eq!(&ids(&g)[..4], ["dashboard", "edit", "", "keyboard"]);
+		assert_eq!(ids(&g)[far], "center");
+		assert_eq!(ids(&g)[far - 1], "");
+		// onto another button: the two swap
+		move_to_cell(&mut config, "keyboard", 0);
+		assert_eq!(&ids(&grid(&config))[..4], ["keyboard", "edit", "", "dashboard"]);
+		// a hidden button leaves a hole on the watch, the empty end is dropped
+		config.watch_buttons_hidden.push("edit".into());
+		move_to_cell(&mut config, "center", 2);
+		assert_eq!(&ids(&shown_grid(&config))[..4], ["keyboard", "", "center", "dashboard"]);
+		// a button that is gone keeps its cell empty
+		config.watch_buttons_order.insert(1, "plugin:gone".into());
+		assert_eq!(ids(&grid(&config))[1], "");
 	}
 }

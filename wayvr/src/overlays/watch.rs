@@ -18,7 +18,7 @@ use wgui::{
 };
 use wlx_common::{
     common::LeftRight,
-    watch_buttons::{WatchButton, shown_buttons},
+    watch_buttons::{WatchButton, shown_grid},
     windowing::{OverlayWindowState, Positioning},
 };
 
@@ -87,8 +87,8 @@ struct WatchState {
     overlay_list: OverlayList,
     clock_12h: bool,
     edit_mode: bool,
-    /// the buttons in `buttons_root` right now
-    buttons: Vec<WatchButton>,
+    /// the cells of `buttons_root` right now (None = an empty cell)
+    buttons: Vec<Option<WatchButton>>,
 }
 
 /// Built-in watch buttons: element id, action, icon, short name and tooltip
@@ -161,24 +161,32 @@ pub(crate) fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'
     })
 }
 
-/// Fills `buttons_root` with the buttons the user chose, in their order
+/// Fills `buttons_root` with the buttons the user chose, each in its own cell of the grid
 fn build_buttons(
     panel: &mut GuiPanel<WatchState>,
     app: &mut AppState,
     doc_params: &ParseDocumentParams,
-    buttons: Vec<WatchButton>,
+    buttons: Vec<Option<WatchButton>>,
 ) -> anyhow::Result<()> {
     let root = panel.parser_state.get_widget_id("buttons_root")?;
     panel.layout.remove_children(root);
 
     let plugin_list: Vec<_> = buttons
         .iter()
+        .flatten()
         .filter_map(|b| Some((b.id.clone(), b.plugin.clone()?)))
         .collect();
     plugins::set_plugins(&plugin_list);
 
-    for (i, button) in buttons.iter().enumerate() {
+    for (i, cell) in buttons.iter().enumerate() {
         let mut params = TemplateParams::new();
+        let Some(button) = cell else {
+            // an empty cell keeps the buttons after it in their places
+            panel
+                .parser_state
+                .instantiate_template(doc_params, "TileEmpty", &mut panel.layout, root, params)?;
+            continue;
+        };
         let template = if let Some((elem, press, icon, text, tooltip)) = builtin_button(&button.id) {
             params.insert("id", elem);
             params.insert("press", press);
@@ -226,8 +234,8 @@ fn build_buttons(
     Ok(())
 }
 
-fn visible_buttons(app: &AppState) -> Vec<WatchButton> {
-    shown_buttons(&app.session.config)
+fn visible_buttons(app: &AppState) -> Vec<Option<WatchButton>> {
+    shown_grid(&app.session.config)
 }
 
 pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {

@@ -96,6 +96,11 @@
     </Button>
   </template>
 
+  <!-- an empty cell of the watch grid: a button can be dropped here -->
+  <template name="WatchTileEmpty">
+    <rectangle id="${id}" macro="watch_tile_style" color="background_contrast(transparent)" border_color="outline" />
+  </template>
+
   <template name="WatchTileText">
     <Button id="${id}" macro="watch_tile_style" tooltip_str="${tooltip}" tooltip_side="top" color="${color}" border_color="${border}">
       <label text="${text}" size="16" weight="bold" align="center" />
