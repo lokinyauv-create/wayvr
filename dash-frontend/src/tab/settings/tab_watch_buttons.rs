@@ -21,7 +21,7 @@ use crate::{
 	views::ViewUpdateParams,
 };
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Task {
 	/// tap on a tile: pick it (it waits for a tap on the cell to go to)
 	Pick(String),
@@ -153,6 +153,7 @@ impl State {
 		let mut config_changed = false;
 		for task in self.tasks.drain() {
 			let config = &mut *par.general_config;
+			log::info!("watch buttons: {task:?}");
 			match task {
 				Task::Pick(id) => {
 					self.pick.borrow_mut().picked = Some(id);
@@ -261,7 +262,7 @@ fn fill_list(
 		params.insert(
 			"color",
 			if is_picked {
-				"primary(transparent)"
+				"primary"
 			} else if shown {
 				"background_contrast"
 			} else {
@@ -272,14 +273,17 @@ fn fill_list(
 		params.insert(
 			"status",
 			if is_picked {
-				"▶ куди? / ще раз: сховати"
+				"▶ вибрано"
 			} else if shown {
 				"● показується"
 			} else {
 				"○ сховано"
 			},
 		);
-		params.insert("status_color", if shown || is_picked { "primary" } else { "on_background_variant" });
+		params.insert(
+			"status_color",
+			if is_picked { "on_background" } else if shown { "primary" } else { "on_background_variant" },
+		);
 
 		let template = if let Some((icon, text)) = builtin_look(&button.id) {
 			params.insert("icon", icon);

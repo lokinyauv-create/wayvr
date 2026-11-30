@@ -309,6 +309,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 					testbed.layout().tick().unwrap();
 				}
 
+				// CLICKS="x,y@n;x,y@n": scripted clicks for previews (at loop iteration n, layout units)
+				{
+					static ITER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+					let it = ITER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+					if let Ok(spec) = std::env::var("CLICKS") {
+						for c in spec.split(';') {
+							let Some((xy, n)) = c.split_once('@') else { continue };
+							let Some((x, y)) = xy.split_once(',') else { continue };
+							let (Ok(x), Ok(y), Ok(n)) = (x.parse::<f32>(), y.parse::<f32>(), n.parse::<u64>()) else {
+								continue;
+							};
+							let pos = vec2(x, y);
+							let dev = wgui::event::DeviceBitmask(0);
+							let l = testbed.layout();
+							if it == n {
+								l.push_event(&wgui::event::Event::MouseMotion(MouseMotionEvent { pos, device: dev }), &mut (), &mut ()).unwrap();
+								l.push_event(
+									&wgui::event::Event::MouseDown(MouseButtonEvent { pos, index: MouseButtonIndex::Left, device: dev }),
+									&mut (),
+									&mut (),
+								)
+								.unwrap();
+							} else if it == n + 3 {
+								l.push_event(
+									&wgui::event::Event::MouseUp(MouseButtonEvent { pos, index: MouseButtonIndex::Left, device: dev }),
+									&mut (),
+									&mut (),
+								)
+								.unwrap();
+							}
+						}
+					}
+				}
+
 				testbed
 					.update(TestbedUpdateParams {
 						width: (swapchain_size[0] as f32 / scale) as _,
