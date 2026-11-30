@@ -59,6 +59,8 @@ fn load_mine() -> Option<Mine> {
 pub struct State {
 	tasks: Tasks<Task>,
 	list_id: WidgetID,
+	/// the hidden buttons, under the grid (on the watch they take no cell)
+	hidden_id: WidgetID,
 	pick: Rc<RefCell<Pick>>,
 }
 
@@ -92,7 +94,7 @@ impl State {
 		params.insert_str(
 			"text",
 			format!(
-				"Перемістити: торкнись кнопки (вона підсвітиться), потім торкнись будь-якої клітинки, навіть порожньої. Кожна кнопка тримає своє місце. Сховати або показати: торкнись тієї самої кнопки двічі (схована тьмяна). Свої кнопки (інші програми теж) — файли .json у {}",
+				"Сітка тут — точно як на годиннику. Перемістити: торкнись кнопки (вона засвітиться), потім будь-якої клітинки, навіть порожньої; кожна кнопка тримає своє місце. Сховати: торкнись кнопки двічі — вона піде в ряд «Сховані» під сіткою. Показати: торкнись схованої, потім клітинки (або двічі — на її старе місце). Свої кнопки (інші програми теж) — файли .json у {}",
 				plugins_dir().display()
 			),
 		);
@@ -128,6 +130,7 @@ impl State {
 		mp.parser_state
 			.instantiate_template(mp.doc_params, "WatchPreview", mp.layout, c, params)?;
 		let list_id = mp.parser_state.get_widget_id(&format!("{preview_id}_grid"))?;
+		let hidden_id = mp.parser_state.get_widget_id(&format!("{preview_id}_hidden"))?;
 
 		let pick = Rc::new(RefCell::new(Pick::default()));
 		fill_list(
@@ -135,12 +138,12 @@ impl State {
 			mp.parser_state,
 			mp.doc_params,
 			mp.config,
-			list_id,
+			(list_id, hidden_id),
 			&tasks,
 			&pick,
 		)?;
 
-		Ok(State { tasks, list_id, pick })
+		Ok(State { tasks, list_id, hidden_id, pick })
 	}
 
 	pub fn update(
@@ -160,7 +163,11 @@ impl State {
 					changed = true;
 					continue;
 				}
-				Task::MoveTo(id, cell) => move_to_cell(config, &id, cell),
+				Task::MoveTo(id, cell) => {
+					move_to_cell(config, &id, cell);
+					// a hidden button put into a cell is shown again
+					config.watch_buttons_hidden.retain(|h| **h != *id);
+				}
 				Task::SaveMine => {
 					let mine = Mine {
 						order: grid(config)
@@ -199,12 +206,13 @@ impl State {
 
 		if changed {
 			par.layout.remove_children(self.list_id);
+			par.layout.remove_children(self.hidden_id);
 			fill_list(
 				par.layout,
 				parser_state,
 				doc_params,
 				par.general_config,
-				self.list_id,
+				(self.list_id, self.hidden_id),
 				&self.tasks,
 				&self.pick,
 			)?;
@@ -221,19 +229,37 @@ fn fill_list(
 	parser_state: &mut ParserState,
 	doc_params: &ParseDocumentParams,
 	config: &GeneralConfig,
-	list_id: WidgetID,
+	(list_id, hidden_id): (WidgetID, WidgetID),
 	tasks: &Tasks<Task>,
 	pick: &Rc<RefCell<Pick>>,
 ) -> anyhow::Result<()> {
 	let picked = pick.borrow().picked.clone();
 
 	let mut grid = grid(config);
-	// one more empty row, so a button can go below the others too
-	let rows = grid.len().div_ceil(GRID_COLUMNS) + 1;
+	let total = grid.iter().flatten().count();
+	// a fixed size: every button fits, with one spare row; it does not grow when a button
+	// goes into the last row
+	let rows = grid.len().div_ceil(GRID_COLUMNS).max(total.div_ceil(GRID_COLUMNS) + 1);
 	grid.resize(rows * GRID_COLUMNS, None);
 
+	// the grid looks exactly as the watch: a hidden button leaves its cell empty there,
+	// so here it is listed under the grid instead
+	let mut hidden = Vec::new();
+	let mut slots = Vec::with_capacity(grid.len());
 	for (cell, slot) in grid.into_iter().enumerate() {
-		let id = format!("watch_cell_{cell}");
+		match slot {
+			Some(b) if !is_shown(config, &b.id) => {
+				hidden.push((cell, b));
+				slots.push((cell, None, list_id));
+			}
+			other => slots.push((cell, other, list_id)),
+		}
+	}
+	slots.extend(hidden.into_iter().map(|(cell, b)| (cell, Some(b), hidden_id)));
+
+	for (cell, slot, parent) in slots {
+		let id = if parent == hidden_id { format!("watch_hidden_{cell}") } else { format!("watch_cell_{cell}") };
+		let list_id = parent;
 		let mut params = TemplateParams::new();
 		params.insert("id", &id);
 
@@ -305,6 +331,7 @@ fn fill_list(
 		parser_state.instantiate_template(doc_params, template, layout, list_id, params)?;
 
 		let bid = button.id.clone();
+		let in_tray = parent == hidden_id;
 		parser_state
 			.fetch_component_as::<ComponentButton>(&id)?
 			.on_click(Rc::new({
@@ -313,8 +340,9 @@ fn fill_list(
 				move |_common, _e| {
 					match &picked {
 						Some(p) if *p == bid => tasks.push(Task::Toggle(bid.clone())),
-						Some(p) => tasks.push(Task::MoveTo(p.clone(), cell)),
-						None => tasks.push(Task::Pick(bid.clone())),
+						// in the hidden row a tap only picks (the button keeps no cell there)
+						Some(p) if !in_tray => tasks.push(Task::MoveTo(p.clone(), cell)),
+						_ => tasks.push(Task::Pick(bid.clone())),
 					}
 					Ok(())
 				}

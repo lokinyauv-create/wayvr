@@ -137,7 +137,9 @@
           <label text="пінг 18 мс" size="14" weight="bold" align="center" color="on_background_variant" />
         </div>
       </rectangle>
-      <div id="${id}_grid" flex_direction="row" flex_wrap="wrap" gap="6" justify_content="start" />
+      <div id="${id}_grid" flex_direction="row" flex_wrap="wrap" gap="6" justify_content="start" width="402" />
+      <label text="Сховані (на годиннику їх немає):" size="14" weight="bold" color="on_background_variant" />
+      <div id="${id}_hidden" flex_direction="row" flex_wrap="wrap" gap="6" justify_content="start" width="402" />
     </rectangle>
   </template>
 
