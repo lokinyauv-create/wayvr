@@ -240,7 +240,11 @@ fn fill_list(
 
 	// which cell the pointer is over (the drop target)
 	for (cell, id) in &cells {
-		let widget_id = parser_state.get_widget_id(id)?;
+		// a button tile is a component: its widget is the button's own one
+		let widget_id = match parser_state.fetch_component_as::<ComponentButton>(id) {
+			Ok(button) => button.base().get_id(),
+			Err(_) => parser_state.get_widget_id(id)?,
+		};
 		let cell = *cell;
 		layout.add_event_listener::<(), ()>(
 			widget_id,
