@@ -1,19 +1,17 @@
 //! "Кнопки годинника": which buttons the watch shows and in what order.
 //! The list itself comes from `wlx_common::watch_buttons` (built-in buttons + the user's own).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use wgui::{
-	components::{ComponentTrait, button::ComponentButton},
-	event::{CallbackMetadata, EventListenerKind, StyleSetRequest},
-	taffy::{LengthPercentageAuto, Rect},
+	components::button::ComponentButton,
 	layout::WidgetID,
-	widget::EventResult,
 	parser::{Fetchable, ParseDocumentParams, ParserState, TemplateParams},
 	task::Tasks,
 };
 use wlx_common::{
 	config::GeneralConfig,
+	config_io,
 	dash_interface::ConfigChangeKind,
 	watch_buttons::{GRID_COLUMNS, builtin_look, grid, is_shown, move_to_cell, plugins_dir},
 };
@@ -25,27 +23,65 @@ use crate::{
 
 #[derive(Clone)]
 enum Task {
+	/// tap on a tile: pick it (it waits for a tap on the cell to go to)
+	Pick(String),
 	/// put the button into this cell of the grid (a button already there swaps with it)
 	MoveTo(String, usize),
-	/// tap on a tile: show or hide it
+	/// second tap on the picked tile: show or hide it
 	Toggle(String),
+	/// remember the current layout as «mine»
+	SaveMine,
+	/// back to «mine» (or to the standard layout when nothing is remembered)
 	ResetDefaults,
 }
 
-/// Which tile is being dragged and which cell the pointer is over
+/// The button that was tapped and waits for its new cell
 #[derive(Default)]
-struct Drag {
-	pressed: Option<(String, usize)>,
-	hover: Option<usize>,
-	/// pointer position at the press and the tile's place in the grid, to move the floating icon
-	start_pointer: glam::Vec2,
-	start_tile: glam::Vec2,
+struct Pick {
+	picked: Option<String>,
+}
+
+/// The user's own default layout («Запам'ятати як моє»)
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Mine {
+	order: Vec<Arc<str>>,
+	hidden: Vec<Arc<str>>,
+}
+
+fn mine_path() -> std::path::PathBuf {
+	config_io::get_config_root().join("watch-buttons-mine.json")
+}
+
+fn load_mine() -> Option<Mine> {
+	serde_json::from_str(&std::fs::read_to_string(mine_path()).ok()?).ok()
 }
 
 pub struct State {
 	tasks: Tasks<Task>,
 	list_id: WidgetID,
-	drag: Rc<RefCell<Drag>>,
+	pick: Rc<RefCell<Pick>>,
+}
+
+fn add_button(mp: &mut MacroParams, parent: WidgetID, text: &str, tooltip: &str, icon: &str, tasks: &Tasks<Task>, task: Task) -> anyhow::Result<()> {
+	let id = format!("{}", mp.idx);
+	mp.idx += 1;
+	let mut params = TemplateParams::new();
+	params.insert("id", &id);
+	params.insert("text", text);
+	params.insert("tooltip", tooltip);
+	params.insert("icon", icon);
+	mp.parser_state
+		.instantiate_template(mp.doc_params, "ButtonRawText", mp.layout, parent, params)?;
+	mp.parser_state
+		.fetch_component_as::<ComponentButton>(&id)?
+		.on_click(Rc::new({
+			let tasks = tasks.clone();
+			move |_common, _e| {
+				tasks.push(task.clone());
+				Ok(())
+			}
+		}));
+	Ok(())
 }
 
 impl State {
@@ -56,7 +92,7 @@ impl State {
 		params.insert_str(
 			"text",
 			format!(
-				"Торкнись плитки — показати або сховати (схована тьмяна). Затисни плитку і перетягни в будь-яку клітинку, навіть порожню: кожна кнопка тримає своє місце. Свої кнопки (інші програми теж) — файли .json у {}",
+				"Перемістити: торкнись кнопки (вона підсвітиться), потім торкнись будь-якої клітинки, навіть порожньої. Кожна кнопка тримає своє місце. Сховати або показати: торкнись тієї самої кнопки двічі (схована тьмяна). Свої кнопки (інші програми теж) — файли .json у {}",
 				plugins_dir().display()
 			),
 		);
@@ -65,26 +101,24 @@ impl State {
 			.instantiate_template(mp.doc_params, "HintText", mp.layout, c, params)?;
 
 		let tasks = Tasks::<Task>::new();
-
-		// back to the build's own order (all shown)
-		let reset_id = format!("{}", mp.idx);
-		mp.idx += 1;
-		let mut params = TemplateParams::new();
-		params.insert("id", &reset_id);
-		params.insert("text", "Як за замовчуванням");
-		params.insert("tooltip", "Повернути стандартний порядок і показати всі кнопки");
-		params.insert("icon", "@/dashboard/back.svg");
-		mp.parser_state
-			.instantiate_template(mp.doc_params, "ButtonRawText", mp.layout, c, params)?;
-		mp.parser_state
-			.fetch_component_as::<ComponentButton>(&reset_id)?
-			.on_click(Rc::new({
-				let tasks = tasks.clone();
-				move |_common, _e| {
-					tasks.push(Task::ResetDefaults);
-					Ok(())
-				}
-			}));
+		add_button(
+			mp,
+			c,
+			"Запам'ятати як моє",
+			"Запам'ятати це розташування: «Як за замовчуванням» повертатиме саме його",
+			"@/dashboard/check.svg",
+			&tasks,
+			Task::SaveMine,
+		)?;
+		add_button(
+			mp,
+			c,
+			"Як за замовчуванням",
+			"Повернути запам'ятоване «моє» розташування (а якщо нічого не запам'ятовано — стандартне)",
+			"@/dashboard/back.svg",
+			&tasks,
+			Task::ResetDefaults,
+		)?;
 
 		// the watch in miniature: the tiles are laid out exactly as on the wrist
 		let preview_id = format!("{}", mp.idx);
@@ -95,7 +129,7 @@ impl State {
 			.instantiate_template(mp.doc_params, "WatchPreview", mp.layout, c, params)?;
 		let list_id = mp.parser_state.get_widget_id(&format!("{preview_id}_grid"))?;
 
-		let drag = Rc::new(RefCell::new(Drag::default()));
+		let pick = Rc::new(RefCell::new(Pick::default()));
 		fill_list(
 			mp.layout,
 			mp.parser_state,
@@ -103,10 +137,10 @@ impl State {
 			mp.config,
 			list_id,
 			&tasks,
-			&drag,
+			&pick,
 		)?;
 
-		Ok(State { tasks, list_id, drag })
+		Ok(State { tasks, list_id, pick })
 	}
 
 	pub fn update(
@@ -116,14 +150,39 @@ impl State {
 		doc_params: &ParseDocumentParams,
 	) -> anyhow::Result<()> {
 		let mut changed = false;
+		let mut config_changed = false;
 		for task in self.tasks.drain() {
 			let config = &mut *par.general_config;
 			match task {
-				Task::MoveTo(id, cell) => move_to_cell(config, &id, cell),
-				Task::ResetDefaults => {
-					config.watch_buttons_order.clear();
-					config.watch_buttons_hidden.clear();
+				Task::Pick(id) => {
+					self.pick.borrow_mut().picked = Some(id);
+					changed = true;
+					continue;
 				}
+				Task::MoveTo(id, cell) => move_to_cell(config, &id, cell),
+				Task::SaveMine => {
+					let mine = Mine {
+						order: grid(config)
+							.into_iter()
+							.map(|c| c.map_or_else(|| Arc::from(""), |b| Arc::from(b.id)))
+							.collect(),
+						hidden: config.watch_buttons_hidden.clone(),
+					};
+					if let Ok(text) = serde_json::to_string_pretty(&mine) {
+						let _ = std::fs::write(mine_path(), text);
+					}
+					continue;
+				}
+				Task::ResetDefaults => match load_mine() {
+					Some(mine) => {
+						config.watch_buttons_order = mine.order;
+						config.watch_buttons_hidden = mine.hidden;
+					}
+					None => {
+						config.watch_buttons_order.clear();
+						config.watch_buttons_hidden.clear();
+					}
+				},
 				Task::Toggle(id) => {
 					let shown = is_shown(config, &id);
 					config.watch_buttons_hidden.retain(|h| **h != *id);
@@ -132,7 +191,9 @@ impl State {
 					}
 				}
 			}
+			self.pick.borrow_mut().picked = None;
 			changed = true;
+			config_changed = true;
 		}
 
 		if changed {
@@ -144,9 +205,11 @@ impl State {
 				par.general_config,
 				self.list_id,
 				&self.tasks,
-				&self.drag,
+				&self.pick,
 			)?;
-			par.config_change_kind.replace(ConfigChangeKind::OverlayConfig);
+			if config_changed {
+				par.config_change_kind.replace(ConfigChangeKind::OverlayConfig);
+			}
 		}
 		Ok(())
 	}
@@ -159,14 +222,9 @@ fn fill_list(
 	config: &GeneralConfig,
 	list_id: WidgetID,
 	tasks: &Tasks<Task>,
-	drag: &Rc<RefCell<Drag>>,
+	pick: &Rc<RefCell<Pick>>,
 ) -> anyhow::Result<()> {
-	*drag.borrow_mut() = Drag::default();
-
-	let mut floats: Vec<(String, &str, TemplateParams)> = Vec::new();
-	let mut items: Vec<(String, String)> = Vec::new(); // (button id, tile element id)
-	// (cell, element id) of every cell, empty ones included: all of them are drop targets
-	let mut cells: Vec<(usize, String)> = Vec::new();
+	let picked = pick.borrow().picked.clone();
 
 	let mut grid = grid(config);
 	// one more empty row, so a button can go below the others too
@@ -174,187 +232,89 @@ fn fill_list(
 	grid.resize(rows * GRID_COLUMNS, None);
 
 	for (cell, slot) in grid.into_iter().enumerate() {
-		let Some(button) = slot else {
-			let id = format!("watch_empty_{cell}");
-			let mut params = TemplateParams::new();
-			params.insert("id", &id);
-			parser_state.instantiate_template(doc_params, "WatchTileEmpty", layout, list_id, params)?;
-			cells.push((cell, id));
-			continue;
-		};
-		let i = items.len();
-		let id = format!("watch_btn_{i}");
-		cells.push((cell, id.clone()));
-		let shown = is_shown(config, &button.id);
-
+		let id = format!("watch_cell_{cell}");
 		let mut params = TemplateParams::new();
 		params.insert("id", &id);
+
+		let Some(button) = slot else {
+			// an empty cell: the picked button goes here
+			parser_state.instantiate_template(doc_params, "WatchTileEmpty", layout, list_id, params)?;
+			parser_state
+				.fetch_component_as::<ComponentButton>(&id)?
+				.on_click(Rc::new({
+					let tasks = tasks.clone();
+					let picked = picked.clone();
+					move |_common, _e| {
+						if let Some(p) = &picked {
+							tasks.push(Task::MoveTo(p.clone(), cell));
+						}
+						Ok(())
+					}
+				}));
+			continue;
+		};
+
+		let shown = is_shown(config, &button.id);
+		let is_picked = picked.as_deref() == Some(button.id.as_str());
 		params.insert("tooltip", &button.title);
-		// a hidden button is drawn dim
+		// a hidden button is drawn dim, the picked one is lit
 		params.insert(
 			"color",
-			if shown { "background_contrast" } else { "background_contrast(transparent)" },
+			if is_picked {
+				"primary(transparent)"
+			} else if shown {
+				"background_contrast"
+			} else {
+				"background_contrast(transparent)"
+			},
 		);
+		params.insert("border", if is_picked { "on_background" } else if shown { "primary" } else { "outline" });
+		params.insert(
+			"status",
+			if is_picked {
+				"▶ куди? / ще раз: сховати"
+			} else if shown {
+				"● показується"
+			} else {
+				"○ сховано"
+			},
+		);
+		params.insert("status_color", if shown || is_picked { "primary" } else { "on_background_variant" });
 
-		params.insert("border", if shown { "primary" } else { "outline" });
-		params.insert("status", if shown { "● показується" } else { "○ сховано" });
-		params.insert("status_color", if shown { "primary" } else { "on_background_variant" });
-
-		// the floating icon of this tile is created now and shown while it is dragged
-		let mut fparams = TemplateParams::new();
-		let fid = format!("watch_float_{i}");
-		fparams.insert("id", &fid);
-
-		let (template, float_template) = if let Some((icon, text)) = builtin_look(&button.id) {
+		let template = if let Some((icon, text)) = builtin_look(&button.id) {
 			params.insert("icon", icon);
 			params.insert("text", text);
-			fparams.insert("icon", icon);
-			("WatchTile", "WatchFloat")
+			"WatchTile"
 		} else if let Some(plugin) = &button.plugin {
 			params.insert("text", &plugin.name);
-			fparams.insert("text", &plugin.name);
 			match plugin.icon_path().filter(|p| p.is_file()) {
 				Some(icon) => {
 					params.insert_str("icon", icon.to_string_lossy().to_string());
-					fparams.insert_str("icon", icon.to_string_lossy().to_string());
-					("WatchTileFile", "WatchFloatFile")
+					"WatchTileFile"
 				}
-				None => ("WatchTileText", "WatchFloatText"),
+				None => "WatchTileText",
 			}
 		} else {
 			params.insert("text", &button.title);
-			fparams.insert("text", &button.title);
-			("WatchTileText", "WatchFloatText")
+			"WatchTileText"
 		};
 		parser_state.instantiate_template(doc_params, template, layout, list_id, params)?;
-		floats.push((fid, float_template, fparams));
-		items.push((button.id.clone(), id));
-	}
 
-	// the floating icons come after the tiles, so they are drawn on top
-	for (fid, template, fparams) in floats.iter_mut() {
-		let params = std::mem::replace(fparams, TemplateParams::new());
-		parser_state.instantiate_template(doc_params, template, layout, list_id, params)?;
-		let _ = fid;
-	}
-
-	// which cell the pointer is over (the drop target)
-	for (cell, id) in &cells {
-		// a button tile is a component: its widget is the button's own one
-		let widget_id = match parser_state.fetch_component_as::<ComponentButton>(id) {
-			Ok(button) => button.base().get_id(),
-			Err(_) => parser_state.get_widget_id(id)?,
-		};
-		let cell = *cell;
-		layout.add_event_listener::<(), ()>(
-			widget_id,
-			EventListenerKind::MouseEnter,
-			Box::new({
-				let drag = drag.clone();
-				move |_c, _d, (), ()| {
-					drag.borrow_mut().hover = Some(cell);
-					Ok(EventResult::Pass)
-				}
-			}),
-		);
-		layout.add_event_listener::<(), ()>(
-			widget_id,
-			EventListenerKind::MouseLeave,
-			Box::new({
-				let drag = drag.clone();
-				move |_c, _d, (), ()| {
-					let mut drag = drag.borrow_mut();
-					if drag.hover == Some(cell) {
-						drag.hover = None;
-					}
-					Ok(EventResult::Pass)
-				}
-			}),
-		);
-	}
-	let cell_of: std::collections::HashMap<String, usize> =
-		cells.iter().map(|(c, id)| (id.clone(), *c)).collect();
-
-	for (i, (bid, id)) in items.into_iter().enumerate() {
-		let component = parser_state.fetch_component_as::<ComponentButton>(&id)?;
-		let widget_id = component.base().get_id();
-		let float_id = parser_state.get_widget_id(&format!("watch_float_{i}"))?;
-
-		let cell = cell_of[&id];
-		layout.add_event_listener::<(), ()>(
-			widget_id,
-			EventListenerKind::MousePress,
-			Box::new({
-				let drag = drag.clone();
-				let bid = bid.clone();
-				move |common, data, (), ()| {
-					let mut drag = drag.borrow_mut();
-					drag.pressed = Some((bid.clone(), cell));
-					drag.hover = Some(cell);
-					if let CallbackMetadata::MouseButton(e) = &data.metadata {
-						drag.start_pointer = e.pos;
-					}
-					drag.start_tile = common.state.get_node_boundary(data.node_id).pos;
-					common.alterables.set_widget_visible(float_id, true);
-					common.alterables.set_style(float_id, float_margin(drag.start_tile + glam::vec2(26.0, 20.0)));
-					common.alterables.mark_redraw();
-					// no swipe-scrolling of the page while a tile is held
-					Ok(EventResult::ConsumedExclusive)
-				}
-			}),
-		);
-		// the floating icon follows the pointer
-		layout.add_event_listener::<(), ()>(
-			widget_id,
-			EventListenerKind::MouseMotion,
-			Box::new({
-				let drag = drag.clone();
-				move |common, data, (), ()| {
-					let drag = drag.borrow();
-					if drag.pressed.is_none() {
-						return Ok(EventResult::Pass);
-					}
-					if let CallbackMetadata::MousePosition(m) = &data.metadata {
-						let at = drag.start_tile + (m.pos - drag.start_pointer) + glam::vec2(26.0, 20.0);
-						common.alterables.set_style(float_id, float_margin(at));
-						common.alterables.mark_redraw();
-					}
-					Ok(EventResult::Pass)
-				}
-			}),
-		);
-		// the release comes to the tile that was pressed: where the pointer is now decides
-		// between a tap (same tile: show/hide) and a drop (another tile: move there)
-		layout.add_event_listener::<(), ()>(
-			widget_id,
-			EventListenerKind::MouseRelease,
-			Box::new({
-				let drag = drag.clone();
+		let bid = button.id.clone();
+		parser_state
+			.fetch_component_as::<ComponentButton>(&id)?
+			.on_click(Rc::new({
 				let tasks = tasks.clone();
-				move |common, _d, (), ()| {
-					let mut drag = drag.borrow_mut();
-					let Some((from, from_cell)) = drag.pressed.take() else {
-						return Ok(EventResult::Pass);
-					};
-					common.alterables.set_widget_visible(float_id, false);
-					match drag.hover.take() {
-						Some(to) if to != from_cell => tasks.push(Task::MoveTo(from, to)),
-						_ => tasks.push(Task::Toggle(from)),
+				let picked = picked.clone();
+				move |_common, _e| {
+					match &picked {
+						Some(p) if *p == bid => tasks.push(Task::Toggle(bid.clone())),
+						Some(p) => tasks.push(Task::MoveTo(p.clone(), cell)),
+						None => tasks.push(Task::Pick(bid.clone())),
 					}
-					Ok(EventResult::Pass)
+					Ok(())
 				}
-			}),
-		);
+			}));
 	}
 	Ok(())
-}
-
-/// Where the floating icon sits: its offset inside the grid (it is positioned absolutely)
-fn float_margin(at: glam::Vec2) -> StyleSetRequest {
-	StyleSetRequest::Margin(Rect {
-		left: LengthPercentageAuto::length(at.x - 26.0),
-		right: LengthPercentageAuto::length(0.0),
-		top: LengthPercentageAuto::length(at.y - 26.0),
-		bottom: LengthPercentageAuto::length(0.0),
-	})
 }

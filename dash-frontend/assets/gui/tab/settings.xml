@@ -96,9 +96,9 @@
     </Button>
   </template>
 
-  <!-- an empty cell of the watch grid: a button can be dropped here -->
+  <!-- an empty cell of the watch grid: the picked button goes here on a tap -->
   <template name="WatchTileEmpty">
-    <rectangle id="${id}" macro="watch_tile_style" color="background_contrast(transparent)" border_color="outline" />
+    <Button id="${id}" macro="watch_tile_style" color="background_contrast(transparent)" border_color="outline" tooltip_str="Порожня клітинка" tooltip_side="top" />
   </template>
 
   <template name="WatchTileText">
