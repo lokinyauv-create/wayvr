@@ -54,6 +54,8 @@ pub struct TrackerFeed {
     fit: Option<Affine3A>,
     hist: [Hist; COUNT],
     last_log: Instant,
+    /// how many trackers the last line of the log told about
+    logged: usize,
 }
 
 fn mono_ns() -> u64 {
@@ -143,7 +145,7 @@ impl Hist {
 
 impl TrackerFeed {
     pub fn new() -> Self {
-        Self { file: None, next_open: Instant::now(), fit: None, hist: [Hist::default(); COUNT], last_log: Instant::now() }
+        Self { file: None, next_open: Instant::now(), fit: None, hist: [Hist::default(); COUNT], last_log: Instant::now(), logged: usize::MAX }
     }
 
     /// Poses (in WayVR space) of the trackers that are tracking now, moved on to the moment the
@@ -219,10 +221,13 @@ impl TrackerFeed {
             }
         });
         let fit = self.fit.unwrap();
-        if self.last_log.elapsed() >= Duration::from_secs(3) {
+        // (a line every 3 seconds was 70 % of the log, and the log is in memory: /tmp)
+        let jump = (now_fit.translation - fit.translation).length();
+        let news = self.logged != speeds.len() || jump > 0.05;
+        if self.last_log.elapsed() >= Duration::from_secs(if news { 3 } else { 300 }) {
             self.last_log = Instant::now();
+            self.logged = speeds.len();
             let (_, rot, pos) = fit.to_scale_rotation_translation();
-            let jump = (now_fit.translation - fit.translation).length();
             log::info!(
                 "Tracker feed: space shift ({:.2} {:.2} {:.2}) turn {:.1}°, fit error {:.1} cm, look-ahead {:.1} ms, head {:.2} m/s, trackers {} at {:.2?} m/s",
                 pos.x, pos.y, pos.z, rot.to_euler(glam::EulerRot::YXZ).0.to_degrees(), jump * 100.0,

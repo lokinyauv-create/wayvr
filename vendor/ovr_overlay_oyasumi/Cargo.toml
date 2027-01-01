@@ -15,6 +15,7 @@ default = [
   "ovr_chaperone_setup",
   "ovr_compositor",
   "ovr_input",
+  "ovr_screenshots",
   "ovr_settings",
   "ovr_system",
 ]
@@ -22,6 +23,7 @@ ovr_applications = []
 ovr_chaperone_setup = []
 ovr_compositor = []
 ovr_input = []
+ovr_screenshots = []
 ovr_system = []
 ovr_settings = []
 

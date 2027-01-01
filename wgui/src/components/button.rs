@@ -449,10 +449,25 @@ fn register_event_mouse_leave(state: Rc<RefCell<State>>, listeners: &mut EventLi
 fn register_event_mouse_cancel(state: Rc<RefCell<State>>, listeners: &mut EventListenerCollection) -> EventListenerID {
 	listeners.register(
 		EventListenerKind::MouseCancel,
-		Box::new(move |_common, _event_data, (), ()| {
+		Box::new(move |common, event_data, (), ()| {
 			let mut state = state.borrow_mut();
-			state.down = false;
-			state.hovered = false;
+			// (`hovered` stays: the pointer is still here and no new MouseEnter will come, so without it
+			// the button would ignore the next click)
+			if std::mem::take(&mut state.down) && state.hovered {
+				anim_hover(
+					common,
+					event_data.obj.get_as_mut::<WidgetRectangle>().unwrap(),
+					state.id_label,
+					state.id_sprite,
+					event_data.widget_data,
+					&state.colors,
+					common.state.get_node_boundary(event_data.node_id),
+					1.0,
+					false,
+					state.sticky_down,
+				);
+				common.alterables.mark_redraw();
+			}
 			Ok(EventResult::Pass)
 		}),
 	)

@@ -255,6 +255,10 @@ const fn def_click_freeze_time_ms() -> i32 {
 	300
 }
 
+const fn def_hand_frame_scale() -> f32 {
+	crate::hand_frame::SCALE_DEFAULT
+}
+
 const fn def_true() -> bool {
 	true
 }
@@ -421,6 +425,29 @@ pub struct GeneralConfig {
 	/// the watch fades away when she does not look at the wrist
 	#[serde(default = "def_true")]
 	pub watch_autohide: bool,
+	/// where the watch was hung by hand (None = the standard place on the wrist)
+	#[serde(default)]
+	pub watch_place: Option<crate::watch_place::WatchPlace>,
+	/// the lock button on the watch: it cannot be grabbed and moved
+	#[serde(default)]
+	pub watch_locked: bool,
+
+	/// «Рамка руками»: both grips held and the hands like a picture frame take a photo of what is between them
+	#[serde(default = "def_true")]
+	pub hand_frame: bool,
+	#[serde(default)]
+	pub hand_frame_eye: crate::hand_frame::AimEye,
+	#[serde(default)]
+	pub hand_frame_care: crate::hand_frame::PoseCare,
+	/// 1 = the corners are in the hands; the right stick changes it while the frame is open
+	#[serde(default = "def_hand_frame_scale")]
+	pub hand_frame_scale: f32,
+	/// each photo goes to the clipboard at once
+	#[serde(default)]
+	pub hand_frame_copy: bool,
+	/// a command that gets the path of a picture and prints the translation of its text (empty: `ask-helper`)
+	#[serde(default)]
+	pub hand_frame_translator: Arc<str>,
 
 	#[serde(default = "def_osc_port")]
 	pub osc_out_port: u16,

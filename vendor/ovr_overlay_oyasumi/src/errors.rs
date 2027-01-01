@@ -294,3 +294,36 @@ pub enum InitError {
     AlreadyInitialized,
     Sys(EVRInitError),
 }
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct EVRScreenshotError(sys::EVRScreenshotError);
+impl EVRScreenshotError {
+    pub fn new(err: sys::EVRScreenshotError) -> Result<(), Self> {
+        if err == sys::EVRScreenshotError::VRScreenshotError_None {
+            Ok(())
+        } else {
+            Err(Self(err))
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        use sys::EVRScreenshotError::*;
+        match self.0 {
+            VRScreenshotError_None => "None",
+            VRScreenshotError_RequestFailed => "RequestFailed",
+            VRScreenshotError_IncompatibleVersion => "IncompatibleVersion",
+            VRScreenshotError_NotFound => "NotFound",
+            VRScreenshotError_BufferTooSmall => "BufferTooSmall",
+            VRScreenshotError_ScreenshotAlreadyInProgress => "ScreenshotAlreadyInProgress",
+        }
+    }
+
+    pub fn inner(&self) -> sys::EVRScreenshotError {
+        self.0.clone()
+    }
+}
+impl Display for EVRScreenshotError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "EVRScreenshotError: {}", self.description())
+    }
+}

@@ -34,12 +34,15 @@ pub(super) struct PlayspaceMover {
     /// the saved floor/center was put back into Monado after it started
     restored_saved: bool,
     offset_known: bool,
+    offset_next_check: Instant,
     /// "Зона лише в грі" (settings): the space can be moved only while a chosen game runs
     gate: wlx_common::playspace_gate::Gate,
     gate_mtime: Option<std::time::SystemTime>,
     gate_next_check: Instant,
     /// None until the first check
     gate_allowed: Option<bool>,
+    /// the chosen game that runs now
+    gate_pid: Option<u32>,
 }
 
 impl PlayspaceMover {
@@ -54,14 +57,17 @@ impl PlayspaceMover {
             fix_floor_at: None,
             restored_saved: false,
             offset_known: false,
+            offset_next_check: Instant::now(),
             gate: wlx_common::playspace_gate::load(),
             gate_mtime: wlx_common::playspace_gate::mtime(),
             gate_next_check: Instant::now(),
             gate_allowed: None,
+            gate_pid: None,
         }
     }
 
-    /// Checks (about every 2 s) whether the space may be moved now. When the game has just closed the
+    /// Checks whether the space may be moved now: every 0.25 s while the game runs (one process, cheap),
+    /// every 2 s while waiting for it (all processes). When the game has just closed the
     /// space is put back to the default place.
     fn gate_allows(
         &mut self,
@@ -69,13 +75,19 @@ impl PlayspaceMover {
         overlays: &mut OverlayWindowManager<OpenXrOverlayData>,
     ) -> bool {
         if Instant::now() >= self.gate_next_check {
-            self.gate_next_check = Instant::now() + Duration::from_secs(2);
             let mt = wlx_common::playspace_gate::mtime();
             if mt != self.gate_mtime {
                 self.gate_mtime = mt;
                 self.gate = wlx_common::playspace_gate::load();
             }
-            let allowed = !self.gate.enabled || wlx_common::playspace_gate::any_running(&self.gate.all_patterns());
+            self.gate_pid = if self.gate.enabled {
+                wlx_common::playspace_gate::find_running(&self.gate.all_patterns(), self.gate_pid)
+            } else {
+                None
+            };
+            let allowed = !self.gate.enabled || self.gate_pid.is_some();
+            self.gate_next_check = Instant::now()
+                + Duration::from_millis(if self.gate_pid.is_some() { 250 } else { 2000 });
             if self.gate_allowed == Some(true) && !allowed {
                 log::info!("Playspace: the game closed, space back to the default place");
                 self.reset_offset(app, overlays);
@@ -105,7 +117,8 @@ impl PlayspaceMover {
             return; // monado not available
         };
 
-        if matches!(task, PlayspaceTask::FixFloor | PlayspaceTask::Recenter) && !self.gate_allows(app, overlays) {
+        // Recenter is exempt: it is pressed deliberately (watch «Я тут»), the gate only guards drag/floor
+        if matches!(task, PlayspaceTask::FixFloor) && !self.gate_allows(app, overlays) {
             return;
         }
         let Some(monado) = &mut app.monado_state else {
@@ -130,25 +143,46 @@ impl PlayspaceMover {
         }
     }
 
+    /// The play space when nobody has moved it (the saved floor / center)
+    pub fn home(&self) -> Affine3A {
+        self.playspace_state.openxr_space_center
+    }
+
+    /// Another program may move the space too: once a second Monado is asked where it really is.
+    /// Call before the poses of the frame are compared with `offset_now`.
+    pub fn refresh_offset(&mut self, app: &mut AppState) {
+        if self.offset_known && (self.drag.is_some() || self.rotate.is_some() || Instant::now() < self.offset_next_check) {
+            return;
+        }
+        let Some(monado) = &mut app.monado_state else { return };
+        self.offset_known = true;
+        self.offset_next_check = Instant::now() + Duration::from_secs(1);
+        // the pretend headset of the tests cannot move the space: the test moves the poses and says by how much
+        if let Ok(path) = std::env::var("WAYVR_ROOM_TEST") {
+            let text = std::fs::read_to_string(path + ".offset").unwrap_or_default();
+            let v: Vec<f32> = text.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            if let [x, y, z, yaw] = v[..]
+                && let Ok(mut g) = APPLIED.lock()
+            {
+                *g = Affine3A::from_rotation_translation(Quat::from_rotation_y(yaw), Vec3::new(x, y, z));
+            }
+            return;
+        }
+        if let Ok(cur) = monado.ipc.get_reference_space_offset(ReferenceSpaceType::Stage)
+            && let Ok(mut g) = APPLIED.lock()
+        {
+            let cur = Affine3A::from_rotation_translation(Quat::from(cur.orientation).normalize(), cur.position.into());
+            if !g.abs_diff_eq(cur, 1e-4) {
+                *g = cur;
+            }
+        }
+    }
+
     pub fn update(
         &mut self,
         overlays: &mut OverlayWindowManager<OpenXrOverlayData>,
         app: &mut AppState,
     ) {
-        if !self.offset_known
-            && let Some(monado) = &mut app.monado_state
-        {
-            self.offset_known = true;
-            if let Ok(cur) = monado.ipc.get_reference_space_offset(ReferenceSpaceType::Stage) {
-                if let Ok(mut g) = APPLIED.lock() {
-                    *g = Affine3A::from_rotation_translation(
-                        Quat::from(cur.orientation).normalize(),
-                        cur.position.into(),
-                    );
-                }
-            }
-        }
-
         // Monado forgets the floor when it restarts: put the saved one back once (only into a fresh,
         // untouched offset, so a moved space is never overwritten)
         if !self.restored_saved
@@ -471,10 +505,16 @@ impl PlayspaceMover {
             pose.orientation = new_rot.into();
         }
 
-        let _ = monado
-            .ipc
-            .set_reference_space_offset(ReferenceSpaceType::Stage, pose)
-            .inspect_err(|e| log::warn!("Could not recenter due to libmonado error: {e:?}"));
+        log::info!(
+            "Recenter: stage offset ({:.2} {:.2} {:.2}) -> ({:.2} {:.2} {:.2}), hmd at ({:.2} {:.2}) in the old space",
+            before.translation.x, before.translation.y, before.translation.z,
+            new_pos.x, new_pos.y, new_pos.z, horiz_hmd_pos.x, horiz_hmd_pos.z
+        );
+        // apply_offset also remembers it in APPLIED (offset_now), which the frame loop compares against
+        apply_offset(
+            Affine3A::from_rotation_translation(Quat::from(pose.orientation).normalize(), new_pos),
+            &mut monado.ipc,
+        );
 
         self.gravity.reset();
 
@@ -607,13 +647,10 @@ impl PlayspaceMover {
         let _ =
             save_playspace_state(&self.playspace_state).log_err("Could not save playspace state");
 
-        let _ = monado
-            .ipc
-            .set_reference_space_offset(ReferenceSpaceType::Stage, pose)
-            .inspect_err(|e| log::warn!("Could not fix floor due to libmonado error: {e:?}"));
-
         let after =
             Affine3A::from_rotation_translation(pose.orientation.into(), pose.position.into());
+        // (through `apply_offset`, or `offset_now` would keep the old floor)
+        apply_offset(after, &mut monado.ipc);
 
         if !app.session.config.space_drag_affects_world {
             playspace_common::shift_world(overlays, anchor, &before, &after);

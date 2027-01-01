@@ -310,6 +310,12 @@ DOWNLOAD_AGAIN,Download again,Button in the skymap already downloaded dialog to 
 DOWNLOADING_FILE,Downloading file...,Status label in the download file popup showing download progress.
 FAILED_TO_LAUNCH_APPLICATION,Failed to launch a application:,Error prefix in the toast shown when app launch fails.
 GAME_LAUNCHED,Game launched,Toast notification shown after successfully launching a game via Steam.
+GAME_LAUNCHER.ASK,Let Steam ask,Choice: Steam shows its own question each time.
+GAME_LAUNCHER.HOW_TO_START,How to start this game (will be remembered),Title above the buttons that choose how a Steam game is started.
+GAME_LAUNCHER.IN_VR,In VR,Choice: start the game in VR.
+GAME_LAUNCHER.IN_VR_OPENXR,In VR (OpenXR),Choice: start the game in VR through OpenXR.
+GAME_LAUNCHER.NORMAL,Normally,Choice: start the game the usual way.
+GAME_LAUNCHER.ON_DESKTOP,"On the desktop, no VR",Choice: start the game without VR.
 GAME_LIST.NO_GAMES_FOUND,No games found,Empty state text shown in the game list when no games are installed.
 GAME_LIST.RUNNING_GAMES_LIST,List of running games,Section label in the running games list view.
 GAMES,Games,Tab label in the dashboard sidebar for the Games tab.

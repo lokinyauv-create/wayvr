@@ -1,4 +1,5 @@
 pub mod dbus;
+pub mod headset_camera;
 pub mod hid;
 pub mod input;
 pub mod notifications;

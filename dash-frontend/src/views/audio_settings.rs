@@ -103,6 +103,11 @@ struct SelectorCell {
 	icon_path: &'static str,
 }
 
+// "@/foo.svg" is resolved only by the template parser, AssetPathRef wants "foo.svg"
+fn builtin_icon(path: &str) -> AssetPathRef<'_> {
+	AssetPathRef::BuiltIn(path.strip_prefix("@/").unwrap_or(path))
+}
+
 struct MultiSelectorParams<'a> {
 	cells: &'a [SelectorCell],
 	def_cell: &'a str,
@@ -124,7 +129,7 @@ fn mount_multi_selector(params: MultiSelectorParams) -> anyhow::Result<()> {
 			params.ess,
 			components::button::Params {
 				text: Some(Translation::from_raw_text(&cell.display_text)),
-				sprite_src: Some(AssetPathRef::BuiltIn(cell.icon_path)),
+				sprite_src: Some(builtin_icon(cell.icon_path)),
 				color,
 				..Default::default()
 			},
@@ -1004,5 +1009,59 @@ impl View {
 		})?;
 
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::assets::Asset;
+
+	fn card(device_name: &str) -> pactl_wrapper::Card {
+		let profile = serde_json::json!({
+			"description": "", "sinks": 1, "sources": 0, "priority": 1, "available": true
+		});
+		serde_json::from_value(serde_json::json!({
+			"index": 1,
+			"name": device_name,
+			"active_profile": "off",
+			"properties": { "device.description": "", "device.name": device_name },
+			"profiles": {
+				"off": profile,
+				"output:analog-stereo": profile,
+				"output:iec958-stereo": profile,
+				"output:hdmi-stereo": profile,
+				"output:hdmi-stereo-extra1": profile,
+				"input:mono": profile,
+				"input:mic": profile,
+				"pro-audio": profile
+			},
+			"ports": {
+				"hdmi-output-0": {
+					"description": "", "type": "HDMI",
+					"profiles": ["output:hdmi-stereo"],
+					"properties": { "device.product.name": "Index HMD" }
+				},
+				"hdmi-output-1": {
+					"description": "", "type": "HDMI",
+					"profiles": ["output:hdmi-stereo-extra1"],
+					"properties": { "device.product.name": "Monitor" }
+				}
+			}
+		}))
+		.unwrap()
+	}
+
+	// a wrong path stops the whole list of profiles from being built
+	#[test]
+	fn profile_icons_exist() {
+		for card in [card("alsa_card.pci-0000_0c_00.4"), card("alsa_card.usb-Index_HMD")] {
+			for name in card.profiles.keys().map(String::as_str).chain(["missing"]) {
+				let AssetPathRef::BuiltIn(path) = builtin_icon(get_profile_display_name(name, &card).icon_path) else {
+					panic!("{name}: not a built-in icon");
+				};
+				assert!(Asset::get(path).is_some(), "{name}: no such file: {path}");
+			}
+		}
 	}
 }

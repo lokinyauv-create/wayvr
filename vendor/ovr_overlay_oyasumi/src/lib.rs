@@ -18,6 +18,11 @@ pub mod compositor;
 #[cfg(feature = "ovr_compositor")]
 use self::compositor::CompositorManager;
 
+#[cfg(feature = "ovr_screenshots")]
+pub mod screenshots;
+#[cfg(feature = "ovr_screenshots")]
+use self::screenshots::ScreenshotsManager;
+
 #[cfg(feature = "ovr_input")]
 pub mod input;
 #[cfg(feature = "ovr_input")]
@@ -117,6 +122,11 @@ impl Context {
     #[cfg(feature = "ovr_compositor")]
     pub fn compositor_mngr(&self) -> CompositorManager<'_> {
         CompositorManager::new(self)
+    }
+
+    #[cfg(feature = "ovr_screenshots")]
+    pub fn screenshots_mngr(&self) -> Option<ScreenshotsManager<'_>> {
+        ScreenshotsManager::new(self)
     }
 }
 

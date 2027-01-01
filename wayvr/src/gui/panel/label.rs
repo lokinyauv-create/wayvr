@@ -88,6 +88,29 @@ pub(super) fn setup_custom_label<S: 'static>(
                 Ok(EventResult::Pass)
             })
         }
+        "battery_set" => {
+            // number of the controller set («Пара 1», «Пара 2»), shown only while controllers of
+            // two different sets are on the list
+            let Some(device) = attribs
+                .get_value("_device")
+                .and_then(|d| d.parse::<usize>().ok())
+            else {
+                log_missing_attrib(parser_state, TAG, "_device");
+                return;
+            };
+            Box::new(move |common, data, app, _| {
+                let devices = &app.input_state.devices;
+                let first = devices.iter().map(|d| d.set).find(|s| *s > 0);
+                let mixed = first.is_some_and(|f| devices.iter().any(|d| d.set > 0 && d.set != f));
+                let text = match devices.get(device) {
+                    Some(d) if mixed && d.set > 0 => d.set.to_string(),
+                    _ => String::new(),
+                };
+                let label = data.obj.get_as_mut::<WidgetLabel>().unwrap();
+                label.set_text(common, Translation::from_raw_text(&text));
+                Ok(EventResult::Pass)
+            })
+        }
         "clock" => {
             let Some(display) = attribs.get_value("_display") else {
                 log_missing_attrib(parser_state, TAG, "_display");
@@ -212,6 +235,12 @@ pub(super) fn setup_custom_label<S: 'static>(
                 Ok(EventResult::Pass)
             })
         }
+        "stridewalk" => Box::new(move |common, data, _app, _| {
+            let text = super::stridewalk::status_text();
+            let label = data.obj.get_as_mut::<WidgetLabel>().unwrap();
+            label.set_text(common, Translation::from_raw_text(&text));
+            Ok(EventResult::Pass)
+        }),
         "trackers" => {
             let display = match attribs.get_value("_display").unwrap_or("status") {
                 "status" => TrackersDisplay::Status,
@@ -480,7 +509,7 @@ mod ping {
             Mutex, Once,
             atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
         },
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use wgui::{drawing, event, i18n::Translation, widget::label::WidgetLabel};
@@ -527,7 +556,12 @@ mod ping {
                         std::thread::sleep(Duration::from_millis(500));
                         continue;
                     }
+                    let started = Instant::now();
                     stream_ping(&target);
+                    // without a network `ping` ends at once: this used to start it a thousand times a second
+                    if started.elapsed() < Duration::from_secs(1) {
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
                 }
             });
         });

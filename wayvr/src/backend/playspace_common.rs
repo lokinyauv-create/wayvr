@@ -23,7 +23,7 @@ pub fn shift_world<OverlayData>(
 ) {
     let correction = after.inverse() * before;
     *anchor = correction * *anchor;
-    wlx_common::room::apply_correction(&correction);
+    // the room («Кімната») is not moved here: it finds its place from the raw space every frame (`room_frame`)
 
     overlays.values_mut().for_each(|overlay| {
         let Some(state) = overlay.config.active_state.as_mut() else {

@@ -410,9 +410,9 @@ impl View {
 			AppCompositorMode::Cage => format!(
 				"-- {} {}",
 				wlx_common::desktop_finder::quote_arg(&params.application.exec_path),
-				params.application.exec_args
+				crate::util::steam_launch::rewrite_args(&params.application.exec_args)
 			),
-			AppCompositorMode::Native => params.application.exec_args.to_string(),
+			AppCompositorMode::Native => crate::util::steam_launch::rewrite_args(&params.application.exec_args),
 		};
 
 		let exec = match params.compositor_mode {

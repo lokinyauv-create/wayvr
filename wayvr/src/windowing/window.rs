@@ -214,15 +214,23 @@ impl OverlayWindowConfig {
             return;
         }
 
-        let to_hmd = (state.transform.translation - app.input_state.hmd.translation).normalize();
-        let watch_normal = state.transform.transform_vector3a(Vec3A::NEG_Z).normalize();
+        // (never NaN: a NaN alpha hides the overlay for good)
+        let to_hmd =
+            (state.transform.translation - app.input_state.hmd.translation).normalize_or_zero();
+        let watch_normal = state
+            .transform
+            .transform_vector3a(Vec3A::NEG_Z)
+            .normalize_or_zero();
         let dot = to_hmd.dot(watch_normal);
 
-        state.alpha = (dot - app.session.config.watch_view_angle_min)
-            / (app.session.config.watch_view_angle_max - app.session.config.watch_view_angle_min);
+        let range = (app.session.config.watch_view_angle_max
+            - app.session.config.watch_view_angle_min)
+            .max(0.01);
+        state.alpha = (dot - app.session.config.watch_view_angle_min) / range;
         state.alpha += 0.1;
         state.alpha = state.alpha.clamp(0., 1.);
-        if !app.session.config.watch_autohide {
+        // it does not disappear while a hand is moving it
+        if !app.session.config.watch_autohide || self.pause_movement {
             state.alpha = 1.0;
         }
         state.alpha *= app.session.config.watch_opacity.clamp(0.2, 1.0);

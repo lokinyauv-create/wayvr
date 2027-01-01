@@ -517,10 +517,24 @@ impl OpenXrInputSource {
         if let Ok(status) = device.battery_status()
             && status.present
         {
+            let serial = device.serial().ok();
+            let (role, set) = if role == TrackedDeviceRole::Tracker {
+                // not an active hand: a second pair of controllers gets its own hand icon and number
+                crate::backend::input::extra_device_role(serial.as_deref())
+            } else {
+                (
+                    role,
+                    serial
+                        .as_deref()
+                        .and_then(crate::backend::input::controller_set)
+                        .map_or(0, |(n, _)| n),
+                )
+            };
             input_state.devices.push(TrackedDevice {
                 soc: Some(status.charge),
                 charging: status.charging,
                 role,
+                set,
             });
             log::debug!(
                 "Device {} role {:#?}: {:.0}% (charging {})",
@@ -581,6 +595,7 @@ impl OpenXrInputSource {
             u8::from(a.soc.is_none())
                 .cmp(&u8::from(b.soc.is_none()))
                 .then((a.role as u8).cmp(&(b.role as u8)))
+                .then(a.set.cmp(&b.set))
                 .then(a.soc.unwrap_or(999.).total_cmp(&b.soc.unwrap_or(999.)))
         });
 
@@ -725,8 +740,17 @@ impl OpenXrPointer {
                 pointer.pose = pointer.raw_pose; // no lerp
             }
             pointer.tracked = true;
+            // a runtime that never says "tracked" would block every touch: then "valid" has to do
+            static SAYS_TRACKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let seen = location.location_flags.contains(xr::SpaceLocationFlags::POSITION_TRACKED);
+            if seen {
+                SAYS_TRACKED.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            pointer.pos_seen = location.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID)
+                && (seen || !SAYS_TRACKED.load(std::sync::atomic::Ordering::Relaxed));
         } else {
             pointer.tracked = false;
+            pointer.pos_seen = false;
         }
         Ok(())
     }

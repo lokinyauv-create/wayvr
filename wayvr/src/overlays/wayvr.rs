@@ -43,7 +43,7 @@ use crate::{
             hit_test::{
                 PopupRoot, RenderedSurface, WvrHitContext, WvrHitTarget,
                 collect_rendered_surface_tree, collect_rendered_surface_tree_at,
-                rendered_surfaces_dirty,
+                rendered_surfaces_dirty, toplevel_geometry_origin,
             },
             process::KillSignal,
             window::{Window, WindowHandle},
@@ -140,6 +140,8 @@ pub struct WvrWindowBackend {
     pipeline: Option<ScreenPipeline>,
     subsurface_pipeline: Arc<WGfxPipeline<Vert2Uv>>,
     popup_outside_button: Option<wayvr::MouseIndex>,
+    /// which hand points at this window now
+    pointer_here: [bool; 2],
     interaction_transform: Option<Affine2>,
     window: WindowHandle,
     popups: Rc<[RenderedSurface]>,
@@ -249,6 +251,7 @@ impl WvrWindowBackend {
             hit_context: None,
             subsurface_pipeline,
             popup_outside_button: None,
+            pointer_here: [false; 2],
             interaction_transform: None,
             just_resumed: false,
             meta: None,
@@ -413,6 +416,12 @@ impl WvrWindowBackend {
         }
     }
 
+    fn set_pointer_here(&mut self, pointer: usize, here: bool) {
+        if let Some(slot) = self.pointer_here.get_mut(pointer) {
+            *slot = here;
+        }
+    }
+
     const fn mouse_index_from_mode(mode: input::PointerMode) -> Option<wayvr::MouseIndex> {
         match mode {
             input::PointerMode::Left => Some(wayvr::MouseIndex::Left),
@@ -524,11 +533,23 @@ impl OverlayBackend for WvrWindowBackend {
             return Ok(ShouldRender::Unable);
         };
 
+        if !toplevel.alive() {
+            return Ok(ShouldRender::Unable);
+        }
+
+        // before the redraw requests are taken, or they would be lost
+        let Some(surf) = with_states(toplevel.wl_surface(), SurfaceBufWithImage::get_from_surface)
+        else {
+            log::trace!("{}: no buffer for wl_surface", self.name);
+            return Ok(ShouldRender::Unable);
+        };
+
         let surface_id = toplevel.wl_surface().id();
         let surfaces = collect_rendered_surface_tree(toplevel.wl_surface());
 
         let mut popup_roots = Vec::new();
         let mut popups = Vec::new();
+        let geometry_origin = toplevel_geometry_origin(toplevel.wl_surface());
 
         for (popup, point) in PopupManager::popups_for_surface(toplevel.wl_surface()) {
             let configured = with_states(popup.wl_surface(), |states| {
@@ -545,7 +566,7 @@ impl OverlayBackend for WvrWindowBackend {
                 continue;
             }
 
-            let popup_origin = point - popup.geometry().loc;
+            let popup_origin = geometry_origin + point - popup.geometry().loc;
 
             popup_roots.push(PopupRoot {
                 surface: popup.wl_surface().clone(),
@@ -582,12 +603,6 @@ impl OverlayBackend for WvrWindowBackend {
 
         let hit_surfaces = surfaces.clone();
         self.surfaces = surfaces;
-
-        let Some(surf) = with_states(toplevel.wl_surface(), SurfaceBufWithImage::get_from_surface)
-        else {
-            log::trace!("{}: no buffer for wl_surface", self.name);
-            return Ok(ShouldRender::Unable);
-        };
 
         let mut meta = FrameMeta {
             extent: surf.image.extent_u32arr(),
@@ -811,6 +826,7 @@ impl OverlayBackend for WvrWindowBackend {
     }
 
     fn on_hover(&mut self, app: &mut state::AppState, hit: &input::PointerHit) -> HoverResult {
+        self.set_pointer_here(hit.pointer, true);
         if std::mem::take(&mut self.scrolling) {
             // we scrolled on previous frame so don't send mouse move events in case the user wants to scroll on this frame as well
             return HoverResult::consume();
@@ -887,6 +903,7 @@ impl OverlayBackend for WvrWindowBackend {
     }
 
     fn on_left(&mut self, app: &mut state::AppState, pointer: usize) {
+        self.set_pointer_here(pointer, false);
         if self.panel_hovered {
             self.panel.on_left(app, pointer);
             self.panel_hovered = false;
@@ -921,6 +938,15 @@ impl OverlayBackend for WvrWindowBackend {
             return;
         }
 
+        // let go beside the window: `hit` is on something else or nowhere
+        if !pressed
+            && !self.pointer_here.get(hit.pointer).is_some_and(|here| *here)
+            && let Some(wvr_server) = app.wvr_server.as_mut()
+            && wvr_server.send_pending_release(index, click_freeze)
+        {
+            return;
+        }
+
         let popup_grab_active = !self.popups.is_empty()
             && app
                 .wvr_server
@@ -949,6 +975,15 @@ impl OverlayBackend for WvrWindowBackend {
 
         match target {
             Some(WvrHitTarget::Panel(hit2)) => {
+                // pressed in the app, let go on the title bar. A new press here means that an older one is over,
+                // even if its release never came: it must not take the release of this one
+                if let Some(wvr_server) = app.wvr_server.as_mut()
+                    && wvr_server.send_pending_release(index, click_freeze)
+                    && !pressed
+                {
+                    return;
+                }
+
                 self.panel_hovered = true;
                 self.panel.on_pointer(app, &hit2, pressed);
             }

@@ -37,6 +37,7 @@ pub struct View {
 	last_update_ms: u32,
 	id_list_parent: WidgetID,
 	installed_games: Vec<AppManifest>,
+	steam_utils: steam_utils::SteamUtils,
 	frontend_tasks: FrontendTasks,
 	parent_id: WidgetID,
 }
@@ -71,6 +72,7 @@ impl View {
 			last_update_ms: 0,
 			id_list_parent,
 			installed_games,
+			steam_utils: params.steam_utils.clone(),
 			frontend_tasks: params.frontend_tasks,
 			parent_id: params.parent_id,
 		})
@@ -154,7 +156,15 @@ impl View {
 		layout.remove_children(self.id_list_parent);
 
 		match steam_utils::list_running_games() {
-			Ok(games) => self.fill_list(layout, games)?,
+			Ok(games) => {
+				// installed after the list was read
+				if games.iter().any(|g| self.installed_games.iter().all(|i| i.app_id != g.app_id))
+					&& let Ok(now) = self.steam_utils.list_installed_games(GameSortMethod::None)
+				{
+					self.installed_games = now;
+				}
+				self.fill_list(layout, games)?;
+			}
 			Err(e) => {
 				log::error!("failed to list games: {}", e);
 			}

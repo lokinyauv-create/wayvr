@@ -19,7 +19,7 @@
 //! Which buttons are shown and in what order lives in `GeneralConfig::watch_buttons_order`
 //! and `GeneralConfig::watch_buttons_hidden`; the dashboard edits them.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use serde::Deserialize;
 
@@ -60,8 +60,11 @@ pub const BUILTIN: &[(&str, &str)] = &[
 	("center", "Центрувати (монітори й клавіатуру туди, куди дивишся)"),
 	("keyboard", "Клавіатура"),
 	("trackers", "Калібрування трекерів"),
+	("stridewalk", "Ходьба на місці (меню)"),
 	("fix_floor", "Виправити підлогу (поклади контролер на підлогу)"),
+	("recenter", "Я тут (скинути моє положення в цю точку; лише Monado)"),
 	("room", "Кімната: показати / сховати стіни й меблі"),
+	("hand_frame", "Рамка: зробити фото, переклад чи QR-код руками"),
 	("desk_prev", "◀ Попередня стільниця"),
 	("desk_next", "Наступна стільниця ▶"),
 ];
@@ -74,8 +77,11 @@ pub fn builtin_look(id: &str) -> Option<(&'static str, &'static str)> {
 		"center" => ("@/dashboard/watch_center.svg", "Центрувати"),
 		"keyboard" => ("@/dashboard/watch_keyboard.svg", "Клавіатура"),
 		"trackers" => ("@/dashboard/watch_track.svg", "Трекери"),
+		"stridewalk" => ("@/dashboard/watch_walk.svg", "Ходьба"),
 		"fix_floor" => ("@/dashboard/watch_fix-floor.svg", "Підлога"),
+		"recenter" => ("@/dashboard/watch_recenter.svg", "Я тут"),
 		"room" => ("@/dashboard/watch_room.svg", "Кімната"),
+		"hand_frame" => ("@/dashboard/watch_frame.svg", "Рамка"),
 		"desk_prev" => ("@/dashboard/arrow_left.svg", "Стіл ◀"),
 		"desk_next" => ("@/dashboard/arrow_right.svg", "Стіл ▶"),
 		_ => return None,
@@ -140,16 +146,39 @@ pub const GRID_COLUMNS: usize = 4;
 /// The button grid, cell by cell (row after row, `GRID_COLUMNS` wide). `watch_buttons_order`
 /// lists the cells: "" is an empty cell, and the id of a button that is gone now (a plugin
 /// file removed for a while) keeps its cell empty, so the button gets it back when it returns.
-/// Buttons not placed yet (new plugins) follow in the default order.
+/// Buttons not placed yet (see `cells`) follow in the default order.
 pub fn grid(config: &GeneralConfig) -> Vec<Option<WatchButton>> {
 	let mut rest = default_buttons();
-	let mut cells: Vec<Option<WatchButton>> = config
-		.watch_buttons_order
+	cells(config, &rest)
 		.iter()
 		.map(|id| rest.iter().position(|b| *b.id == **id).map(|pos| rest.remove(pos)))
-		.collect();
-	cells.extend(rest.into_iter().map(Some));
-	cells
+		.collect()
+}
+
+/// `watch_buttons_order` together with the buttons that have no cell yet (`all` = every button there
+/// is). Those go right behind the last button that is shown: no empty rows on the watch, and a gap left
+/// on purpose stays. What was in such a cell (nothing that can be seen) moves to the next empty one.
+fn cells(config: &GeneralConfig, all: &[WatchButton]) -> Vec<Arc<str>> {
+	let mut ids = config.watch_buttons_order.clone();
+	let behind = ids
+		.iter()
+		.rposition(|id| is_shown(config, id) && all.iter().any(|b| *b.id == **id))
+		.map_or(0, |last| last + 1);
+	let new: Vec<_> = all.iter().filter(|b| !ids.iter().any(|id| **id == *b.id)).collect();
+	for (cell, button) in (behind..).zip(new) {
+		let empty = (cell..ids.len()).find(|i| ids[*i].is_empty()).unwrap_or_else(|| {
+			ids.push("".into());
+			ids.len() - 1
+		});
+		ids.swap(cell, empty);
+		ids[cell] = button.id.as_str().into();
+	}
+	ids
+}
+
+/// Writes down the cells of the buttons that are new, so that hiding another button does not move them
+pub fn keep_cells(config: &mut GeneralConfig) {
+	config.watch_buttons_order = cells(config, &default_buttons());
 }
 
 /// The cells the watch shows: a hidden button leaves its cell empty, empty cells at the end
@@ -168,12 +197,7 @@ pub fn shown_grid(config: &GeneralConfig) -> Vec<Option<WatchButton>> {
 /// Puts the button into the cell `cell`; a button already there takes the moved one's cell.
 /// Nothing else moves.
 pub fn move_to_cell(config: &mut GeneralConfig, id: &str, cell: usize) {
-	let mut ids: Vec<std::sync::Arc<str>> = config.watch_buttons_order.clone();
-	for b in default_buttons() {
-		if !ids.iter().any(|i| **i == *b.id) {
-			ids.push(b.id.into());
-		}
-	}
+	let mut ids = cells(config, &default_buttons());
 	let Some(from) = ids.iter().position(|i| **i == *id) else {
 		return;
 	};
@@ -251,5 +275,40 @@ mod tests {
 		// a button that is gone keeps its cell empty
 		config.watch_buttons_order.insert(1, "plugin:gone".into());
 		assert_eq!(ids(&grid(&config))[1], "");
+	}
+
+	#[test]
+	fn a_new_button_makes_no_empty_rows() {
+		let mut config: GeneralConfig = serde_json::from_str("{}").unwrap();
+		let known: Vec<String> = all_buttons(&config).into_iter().map(|b| b.id).collect();
+		// an order saved before «Рамка» was there: a gap, then hidden and gone buttons, an empty cell
+		// between them, and a long tail
+		config.watch_buttons_order = known
+			.iter()
+			.filter(|id| *id != "hand_frame" && *id != "room")
+			.map(|id| id.as_str().into())
+			.collect();
+		config.watch_buttons_order.insert(1, "".into());
+		let shown = config.watch_buttons_order.len();
+		for id in ["plugin:gone", "", "room", "", ""] {
+			config.watch_buttons_order.push(id.into());
+		}
+		config.watch_buttons_hidden.push("room".into());
+
+		let g = grid(&config);
+		assert_eq!(ids(&g)[1], "", "the gap is not filled");
+		assert_eq!(&ids(&g)[shown..shown + 3], ["hand_frame", "", "room"]);
+		assert_eq!(g.len(), shown + 5);
+		assert_eq!(shown_grid(&config).len(), shown + 1);
+
+		// hiding or moving another button does not send the new one somewhere else
+		let last = known.last().unwrap().clone();
+		keep_cells(&mut config);
+		config.watch_buttons_hidden.push(last.as_str().into());
+		assert_eq!(ids(&grid(&config))[shown], "hand_frame");
+		move_to_cell(&mut config, "edit", 0);
+		assert_eq!(ids(&grid(&config))[shown], "hand_frame");
+		// the gone button has a cell of its own for the day it returns
+		assert_eq!(&*config.watch_buttons_order[shown + 1], "plugin:gone");
 	}
 }

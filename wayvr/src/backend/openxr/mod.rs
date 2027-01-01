@@ -26,7 +26,7 @@ use crate::{
     },
     config::{save_settings, save_state},
     graphics::{GpuFutures, init_openxr_graphics},
-    overlays::{toast::Toast, watch::WATCH_NAME},
+    overlays::{hand_frame, toast::Toast, watch::WATCH_NAME},
     state::AppState,
     windowing::{
         backend::{RenderResources, RenderTarget, ShouldRender},
@@ -181,6 +181,13 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
     let mut skybox: Option<Skybox> = None;
 
     let pointer_lines = [
+        lines.allocate(&xr_state, &app)?,
+        lines.allocate(&xr_state, &app)?,
+    ];
+    // the four sides of the picture frame between the hands
+    let frame_lines = [
+        lines.allocate(&xr_state, &app)?,
+        lines.allocate(&xr_state, &app)?,
         lines.allocate(&xr_state, &app)?,
         lines.allocate(&xr_state, &app)?,
     ];
@@ -365,9 +372,11 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
         // The hands and the headset were located under the offset of the last frame; the space may be moved
         // right here, and the layers are put in the moved space. Bring the poses along, or everything that
         // follows a hand (the watch, controller and tracker models) trails by one step of the move.
+        playspace_mover.refresh_offset(&mut app);
         let located_under = playspace::offset_now();
         playspace_mover.update(&mut overlays, &mut app);
         let moved = playspace::offset_now();
+        wlx_common::room::set_space("monado", &moved, &playspace_mover.home());
         if moved != located_under {
             let d = moved.inverse() * located_under;
             app.input_state.hmd = d * app.input_state.hmd;
@@ -394,6 +403,8 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             xr_frame_state.predicted_display_time,
             &xr_state.stage,
         )?;
+
+        app.input_state.eyes = helpers::eyes_from_views(&views);
 
         let ipd = helpers::ipd_from_views(&views);
         if (app.input_state.ipd - ipd).abs() > 0.05 {
@@ -423,6 +434,8 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
         overlays.update_magnets(&mut app);
         overlays.update_room(&mut app);
+        overlays.update_new_screens(&mut app);
+        overlays.update_hand_frame(&mut app);
         overlays.sync_trackers_to_watch();
         overlays.values_mut().for_each(|o| o.config.tick(&mut app));
 
@@ -442,6 +455,12 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                 line.mode as usize + 1,
                 app.input_state.hmd,
             );
+        }
+        if let Some(frame) = hand_frame::outline() {
+            for (i, line) in frame_lines.iter().enumerate() {
+                let (a, b) = (frame.corners[i], frame.corners[(i + 1) % 4]);
+                lines.draw_between(*line, a, b, frame.color, app.input_state.hmd);
+            }
         }
 
         app.hid_provider.inner.commit();
@@ -498,7 +517,9 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             }
 
             // eco mode: while nothing is pointed at, redraw each overlay only ~20 times a second
+            // (not the real room: it has to be smooth)
             let eco_skip = app.session.config.eco_mode
+                && *o.config.name != *crate::overlays::camera::CAMERA_NAME
                 && !pointing
                 && o.data.swapchain.is_some()
                 && o.data
@@ -554,7 +575,7 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                 &views,
                 &input_source.grip_poses,
                 &input_source.hand_inputs,
-                show_controllers,
+                show_controllers && !hand_frame::taking_picture(),
                 &mut futures,
             );
         }
@@ -587,7 +608,10 @@ pub fn openxr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             let active_state = o.config.active_state.as_ref().unwrap();
             let dist_sq = (app.input_state.hmd.translation - active_state.transform.translation)
                 .length_squared()
-                + (100f32 - o.config.z_order as f32);
+                + (100f32 - o.config.z_order as f32)
+                // the real room is behind everything of ours (walls and menus stay on top of it), but before
+                // the sky of the empty home (150 and more)
+                + if *o.config.name == *crate::overlays::camera::CAMERA_NAME { 40.0 } else { 0.0 };
             if !dist_sq.is_normal() {
                 o.data.swapchain.as_mut().unwrap().ensure_image_released()?;
                 continue;

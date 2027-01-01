@@ -4,6 +4,7 @@ pub mod openxr_bindings;
 pub mod pactl_wrapper;
 pub mod pick_mode;
 pub mod popup_manager;
+pub mod steam_launch;
 pub mod steam_utils;
 pub mod toast_manager;
 pub mod wgui_simple;

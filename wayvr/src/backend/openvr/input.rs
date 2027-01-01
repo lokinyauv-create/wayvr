@@ -1,6 +1,7 @@
 use std::{array, fs::File, io::Write, time::Duration};
 
 use anyhow::bail;
+use glam::{Affine3A, Quat, Vec3};
 use ovr_overlay::{
     TrackedDeviceIndex,
     input::{ActionHandle, ActionSetHandle, ActiveActionSet, InputManager, InputValueHandle},
@@ -198,6 +199,11 @@ impl OpenVrInputSource {
                 .collect(),
         );
 
+        // same smoothing as in openxr/input.rs
+        let lerp_factor = (!app.input_state.should_disable_lerp()).then(|| {
+            (app.delta_time * 100.0 * app.session.config.pointer_lerp_factor).clamp(0.1, 1.0)
+        });
+
         for i in 0..2 {
             let hand = &mut self.hands[i];
             let app_hand = &mut app.input_state.pointers[i];
@@ -207,11 +213,14 @@ impl OpenVrInputSource {
                     .mDeviceToAbsoluteTracking
                     .to_affine();
                 app_hand.tracked = devices[device.0 as usize].bPoseIsValid;
+                app_hand.pos_seen = app_hand.tracked
+                    && devices[device.0 as usize].eTrackingResult == ovr_overlay::sys::ETrackingResult::TrackingResult_Running_OK;
             } else {
                 app_hand.tracked = false;
+                app_hand.pos_seen = false;
             }
 
-            hand.has_pose = false;
+            let had_pose = std::mem::replace(&mut hand.has_pose, false);
 
             let _ = input
                 .get_pose_action_data_relative_to_now(
@@ -221,8 +230,15 @@ impl OpenVrInputSource {
                     INPUT_ANY,
                 )
                 .map(|pose| {
-                    app_hand.pose = pose.0.pose.mDeviceToAbsoluteTracking.to_affine();
-                    hand.has_pose = true;
+                    let new_pose = pose.0.pose.mDeviceToAbsoluteTracking.to_affine();
+                    hand.has_pose = pose.0.bActive && pose.0.pose.bPoseIsValid;
+                    app_hand.pose = match lerp_factor {
+                        // no gliding in from the place where tracking was lost
+                        Some(factor) if had_pose && hand.has_pose => {
+                            smooth_pose(&app_hand.pose, new_pose, factor)
+                        }
+                        _ => new_pose,
+                    };
                 });
 
             app_hand.now.click = input
@@ -313,7 +329,8 @@ impl OpenVrInputSource {
                 _ => continue,
             };
 
-            if let Some(device) = get_tracked_device(system, device, role) {
+            let is_controller = class == ETrackedDeviceClass::TrackedDeviceClass_Controller;
+            if let Some(device) = get_tracked_device(system, device, role, is_controller) {
                 app.input_state.devices.push(device);
             }
         }
@@ -322,6 +339,7 @@ impl OpenVrInputSource {
             u8::from(a.soc.is_none())
                 .cmp(&u8::from(b.soc.is_none()))
                 .then((a.role as u8).cmp(&(b.role as u8)))
+                .then(a.set.cmp(&b.set))
                 .then(a.soc.unwrap_or(999.).total_cmp(&b.soc.unwrap_or(999.)))
         });
 
@@ -335,7 +353,19 @@ fn get_tracked_device(
     system: &mut SystemManager,
     index: TrackedDeviceIndex,
     role: TrackedDeviceRole,
+    is_controller: bool,
 ) -> Option<TrackedDevice> {
+    let mut role = role;
+    let serial: Option<String> = system
+        .get_tracked_device_property(index, ETrackedDeviceProperty::Prop_SerialNumber_String)
+        .ok();
+    let mut set = 0;
+    if role == TrackedDeviceRole::Tracker && is_controller {
+        // not an active hand: a second pair of controllers gets its own hand icon and number
+        (role, set) = crate::backend::input::extra_device_role(serial.as_deref());
+    } else if let Some((n, _)) = serial.as_deref().and_then(crate::backend::input::controller_set) {
+        set = n;
+    }
     let provides_battery = system
         .get_tracked_device_property(
             index,
@@ -379,6 +409,7 @@ fn get_tracked_device(
         soc,
         charging,
         role,
+        set,
     })
 }
 
@@ -413,4 +444,55 @@ pub fn set_action_manifest(input: &mut InputManager) -> anyhow::Result<()> {
         bail!("Failed to set action manifest: {e}");
     }
     Ok(())
+}
+
+fn smooth_pose(old: &Affine3A, new: Affine3A, factor: f32) -> Affine3A {
+    let smooth = Affine3A::from_rotation_translation(
+        Quat::from_affine3(old).lerp(Quat::from_affine3(&new), factor),
+        Vec3::from(old.translation).lerp(new.translation.into(), factor),
+    );
+    // a broken old pose must not stay forever
+    if smooth.is_finite() { smooth } else { new }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pose(yaw: f32, x: f32) -> Affine3A {
+        Affine3A::from_rotation_translation(Quat::from_rotation_y(yaw), Vec3::new(x, 1.0, 0.0))
+    }
+
+    #[test]
+    fn factor_one_is_the_raw_pose() {
+        let new = pose(0.4, 0.3);
+        assert!(smooth_pose(&pose(0.0, 0.0), new, 1.0).abs_diff_eq(new, 1e-5));
+    }
+
+    #[test]
+    fn small_factor_damps_jitter_but_still_arrives() {
+        let (old, new) = (pose(0.0, 0.0), pose(0.2, 0.1));
+        let first = smooth_pose(&old, new, 0.25);
+        assert!((first.translation.x - 0.025).abs() < 1e-5);
+        assert!(!first.abs_diff_eq(new, 1e-3));
+
+        let mut cur = old;
+        for _ in 0..60 {
+            cur = smooth_pose(&cur, new, 0.25);
+        }
+        assert!(cur.abs_diff_eq(new, 1e-4));
+    }
+
+    #[test]
+    fn turns_the_short_way_round() {
+        let half = smooth_pose(&pose(3.0, 0.0), pose(-3.0, 0.0), 0.5);
+        assert!(half.abs_diff_eq(pose(std::f32::consts::PI, 0.0), 1e-4));
+    }
+
+    #[test]
+    fn broken_pose_heals_with_the_next_good_one() {
+        let good = pose(0.1, 0.2);
+        let nan = Affine3A::from_translation(Vec3::NAN);
+        assert_eq!(smooth_pose(&nan, good, 0.25), good);
+    }
 }

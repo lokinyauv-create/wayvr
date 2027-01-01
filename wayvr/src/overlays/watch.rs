@@ -1,84 +1,232 @@
 use crate::{
+    backend::task::{ModifyPanelCommand, ModifyPanelTask, OverlayTask, TaskType},
     gui::{
         panel::{
             GuiPanel, NewGuiPanelParams, apply_custom_command, device_list::DeviceList,
-            overlay_list::OverlayList, plugins,
+            fixed_scale::FixedScale, overlay_list::OverlayList, plugins,
         },
         timer::GuiTimer,
     },
+    overlays::toast::Toast,
     state::AppState,
-    windowing::{Z_ORDER_WATCH, backend::OverlayEventData, window::OverlayWindowConfig},
+    windowing::{
+        OverlaySelector, Z_ORDER_WATCH, backend::OverlayEventData, window::OverlayWindowConfig,
+    },
 };
-use glam::{Affine3A, Quat, Vec3, vec3};
 use std::time::Duration;
 use wgui::{
     assets::AssetPathRef,
     components::button::ComponentButton,
+    i18n::Translation,
     parser::{Fetchable, ParseDocumentParams, TemplateParams},
 };
 use wlx_common::{
     common::LeftRight,
+    overlays::ToastTopic,
     watch_buttons::{WatchButton, shown_grid},
+    watch_place::WatchLook,
     windowing::{OverlayWindowState, Positioning},
 };
 
 pub const WATCH_NAME: &str = "watch";
-pub const WATCH_POS: Vec3 = vec3(-0.03, -0.01, 0.125);
-pub const WATCH_ROT: Quat = Quat::from_xyzw(-0.707_106_6, 0.000_796_361_8, 0.707_106_6, 0.0);
 
-static LOOK_SIG: std::sync::Mutex<Option<[f32; 10]>> = std::sync::Mutex::new(None);
+/// The watch is as big as it was when its picture (batteries on two rows, all the buttons) filled its
+/// whole height, but now it stays that big when the buttons are folded away. The clock never moves.
+const WATCH_FIXED_SCALE: FixedScale = FixedScale {
+    anchor_id: "clock_box",
+    px_per_unit: 640.0,
+    anchor_y: 0.3,
+};
 
-/// The watch's size, wrist, side, offset, tilt from the settings («Годинник»). Applied whenever they change.
+static LAST_LOOK: std::sync::Mutex<Option<WatchLook>> = std::sync::Mutex::new(None);
+
+/// Put the watch in its place again, even if no setting changed
+pub fn look_changed() {
+    *LAST_LOOK.lock().unwrap() = None;
+}
+
+/// Puts the watch where the settings («Годинник») and her own hand put it. Works only after a change.
 pub fn apply_look<T: Default>(mgr: &mut crate::windowing::manager::OverlayWindowManager<T>, app: &mut AppState) {
-    let c = &app.session.config;
-    let sig = [
-        c.watch_scale,
-        f32::from(u8::from(c.watch_right_hand)),
-        f32::from(u8::from(c.watch_inner_side)),
-        c.watch_offset_x,
-        c.watch_offset_y,
-        c.watch_offset_z,
-        c.watch_tilt_deg,
-        0.0,
-        0.0,
-        0.0,
-    ];
+    static STARTED: std::sync::Once = std::sync::Once::new();
+
+    let mut look = WatchLook::of(&app.session.config);
+    if *LAST_LOOK.lock().unwrap() == Some(look) {
+        return;
+    }
+    let Some(o) = mgr.lookup(WATCH_NAME).and_then(|id| mgr.mut_by_id(id)) else {
+        return;
+    };
+
+    // Older versions kept the place of a hand-hung watch in the layout file. It was used only while every
+    // slider was at its default: take it over once.
+    let mut first_start = false;
+    let mut taken_over = false;
+    STARTED.call_once(|| first_start = true);
+    if first_start
+        && look.is_default()
+        && let Some(state) = o.config.active_state.as_ref()
+        && let Positioning::FollowHand { hand, .. } = state.positioning
+        && let Some(saved) = state.saved_transform
     {
-        let mut last = LOOK_SIG.lock().unwrap();
-        if *last == Some(sig) {
-            return;
-        }
-        let first = last.is_none();
-        *last = Some(sig);
-        if first && sig[0] == 1.0 && sig[1..7].iter().all(|v| *v == 0.0) {
-            return; // all default: keep the watch exactly as built
-        }
+        look.right = matches!(hand, LeftRight::Right);
+        look.place = look.place_for(&saved);
+        app.session.config.watch_right_hand = look.right;
+        app.session.config.watch_place = look.place;
+        taken_over = true;
+        log::info!("Watch: kept the place it was hung at in an older version: {:?}", look.place);
     }
-    let Some(id) = mgr.lookup(WATCH_NAME) else { return };
-    let (mut pos, mut rot) = (WATCH_POS, WATCH_ROT);
-    if c.watch_inner_side {
-        let rz = Quat::from_rotation_z(std::f32::consts::PI);
-        pos = rz * pos;
-        rot = rz * rot;
-    }
-    if c.watch_right_hand {
-        let m = glam::Mat3::from_diagonal(vec3(-1.0, 1.0, 1.0));
-        pos = m * pos;
-        rot = Quat::from_mat3(&(m * glam::Mat3::from_quat(rot) * m));
-    }
-    pos += vec3(c.watch_offset_x, c.watch_offset_y, c.watch_offset_z);
-    rot *= Quat::from_rotation_x(c.watch_tilt_deg.to_radians());
-    let hand = if c.watch_right_hand { LeftRight::Right } else { LeftRight::Left };
-    let transform = Affine3A::from_scale_rotation_translation(Vec3::ONE * 0.115 * c.watch_scale.clamp(0.3, 2.0), rot, pos);
-    let Some(o) = mgr.mut_by_id(id) else { return };
+
+    let transform = look.transform();
+    let positioning = Positioning::FollowHand { hand: look.hand(), lerp: 1.0 };
     o.config.default_state.transform = transform;
-    o.config.default_state.positioning = Positioning::FollowHand { hand, lerp: 1.0 };
+    o.config.default_state.positioning = positioning;
+    o.config.default_state.grabbable = !look.locked;
     if let Some(st) = o.config.active_state.as_mut() {
-        st.positioning = Positioning::FollowHand { hand, lerp: 1.0 };
+        st.positioning = positioning;
+        st.grabbable = !look.locked;
+        // the settings know the place now, the layout file does not need to
         st.saved_transform = None;
-        st.transform = transform;
     }
     o.config.dirty = true;
+    *LAST_LOOK.lock().unwrap() = Some(look);
+    if taken_over {
+        save_now(app);
+    }
+}
+
+/// The hand let go of the watch: remember the place. `overlay` holds the new wrist and transform.
+pub fn hung_by_hand(overlay: &mut OverlayWindowConfig, app: &mut AppState) {
+    let Some(state) = overlay.active_state.as_ref() else {
+        return;
+    };
+    let Positioning::FollowHand { hand, .. } = state.positioning else {
+        return;
+    };
+    let relative = app.input_state.pointers[hand as usize].pose.inverse() * state.transform;
+    let look = WatchLook {
+        right: matches!(hand, LeftRight::Right),
+        ..WatchLook::of(&app.session.config)
+    };
+    if let Some(place) = look.place_for(&relative) {
+        app.session.config.watch_right_hand = look.right;
+        app.session.config.watch_place = Some(place);
+        log::info!("Watch hung on the {hand:?} hand: {place:?}");
+        save_now(app);
+    } else {
+        // the settings are opened from the watch, so it must not get lost
+        log::info!("Watch let go too far from the hand, it goes back");
+        Toast::new(
+            ToastTopic::System,
+            Some(Translation::from_raw_text("Годинник повернувся на руку")),
+            Translation::from_raw_text("Відпусти його ближче до руки, на якій він має висіти"),
+        )
+        .with_timeout(4.)
+        .submit(app);
+    }
+    look_changed();
+}
+
+/// Written at once: her watch stays in its place even if VR is closed badly
+fn save_now(app: &mut AppState) {
+    match crate::config::save_settings(&app.session.config) {
+        Ok(()) => app.session.config_dirty = false,
+        Err(e) => {
+            log::warn!("Could not save the settings of the watch: {e:?}");
+            app.session.config_dirty = true;
+        }
+    }
+}
+
+/// The «Закріпити / Закріплено» button on the watch
+pub(crate) fn toggle_lock(app: &mut AppState) {
+    let locked = !app.session.config.watch_locked;
+    app.session.config.watch_locked = locked;
+    log::info!("Watch {}", if locked { "locked in its place" } else { "can be moved" });
+    save_now(app);
+    // the button itself is redrawn on `SettingsChanged`
+    app.tasks.enqueue(TaskType::Overlay(OverlayTask::Modify(
+        OverlaySelector::Name(WATCH_NAME.into()),
+        Box::new(|app, o| {
+            if let Err(e) = o.backend.notify(app, OverlayEventData::SettingsChanged) {
+                log::warn!("Could not refresh the watch: {e:?}");
+            }
+        }),
+    )));
+}
+
+/// What the lock changes in the panel
+fn lock_commands(locked: bool) -> [(&'static str, ModifyPanelCommand); 4] {
+    [
+        ("ico_watch_unlocked", ModifyPanelCommand::SetVisible(!locked)),
+        ("ico_watch_locked", ModifyPanelCommand::SetVisible(locked)),
+        (
+            "lbl_watch_lock",
+            ModifyPanelCommand::SetText(if locked { "Закріплено" } else { "Закріпити" }.into()),
+        ),
+        ("btn_watch_lock", ModifyPanelCommand::SetStickyState(locked)),
+    ]
+}
+
+/// Several changes of the panel at once, before it is on screen or while it handles an event
+fn apply_commands<const N: usize>(
+    panel: &mut GuiPanel<WatchState>,
+    app: &mut AppState,
+    commands: [(&'static str, ModifyPanelCommand); N],
+) {
+    for (element, command) in commands {
+        if let Err(e) = apply_custom_command(panel, app, element, &command) {
+            log::warn!("Could not change {element} of the watch: {e:?}");
+        }
+    }
+}
+
+static COLLAPSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static COLLAPSED_LOADED: std::sync::Once = std::sync::Once::new();
+
+/// Marker file: exists = the button grid of the watch is folded (kept across restarts)
+fn collapsed_file() -> std::path::PathBuf {
+    wlx_common::config_io::get_config_root().join("watch_buttons_collapsed")
+}
+
+/// Is the button grid of the watch folded away right now
+pub(crate) fn buttons_collapsed() -> bool {
+    COLLAPSED_LOADED.call_once(|| {
+        COLLAPSED.store(collapsed_file().exists(), std::sync::atomic::Ordering::Relaxed);
+    });
+    COLLAPSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What the folded / unfolded state changes in the panel: the grid and the toggle's label
+fn collapse_commands(collapsed: bool) -> [(&'static str, ModifyPanelCommand); 2] {
+    [
+        ("buttons_root", ModifyPanelCommand::SetVisible(!collapsed)),
+        (
+            "lbl_toggle_buttons",
+            ModifyPanelCommand::SetText(if collapsed { "Показати кнопки ▼" } else { "Сховати кнопки ▲" }.into()),
+        ),
+    ]
+}
+
+/// The «Сховати / Показати кнопки» button under the clock
+pub(crate) fn toggle_buttons(app: &mut AppState) {
+    let collapsed = !buttons_collapsed();
+    COLLAPSED.store(collapsed, std::sync::atomic::Ordering::Relaxed);
+    let file = collapsed_file();
+    if collapsed {
+        let _ = std::fs::create_dir_all(file.parent().unwrap_or(std::path::Path::new(".")));
+        if let Err(e) = std::fs::write(&file, "1") {
+            log::warn!("Could not save the folded state of the watch: {e}");
+        }
+    } else {
+        let _ = std::fs::remove_file(&file);
+    }
+    for (element, command) in collapse_commands(collapsed) {
+        app.tasks.enqueue(TaskType::Overlay(OverlayTask::ModifyPanel(ModifyPanelTask {
+            overlay: WATCH_NAME.into(),
+            element: element.into(),
+            command,
+        })));
+    }
 }
 
 #[derive(Default)]
@@ -87,6 +235,8 @@ struct WatchState {
     overlay_list: OverlayList,
     clock_12h: bool,
     edit_mode: bool,
+    /// what the lock button shows
+    locked: bool,
     /// the cells of `buttons_root` right now (None = an empty cell)
     buttons: Vec<Option<WatchButton>>,
 }
@@ -114,6 +264,13 @@ pub(crate) fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'
             "@/watch/track.svg",
             "Трекери",
             "Калібрування трекерів",
+        ),
+        "stridewalk" => (
+            "btn_ovl_stridewalk",
+            "::OverlayToggle stridewalk",
+            "@/watch/walk.svg",
+            "Ходьба",
+            "Ходьба на місці: увімкнути, ходьба по кімнаті, запис",
         ),
         "dashboard" => (
             "btn_dashboard",
@@ -143,12 +300,26 @@ pub(crate) fn builtin_button(id: &str) -> Option<(&'static str, &'static str, &'
             "Стіл ▶",
             "Наступна віртуальна стільниця",
         ),
+        "hand_frame" => (
+            "btn_hand_frame",
+            "::HandFrame",
+            "@/watch/frame.svg",
+            "Рамка",
+            "Фото, переклад чи QR: рамка з двох рук",
+        ),
+        "recenter" => (
+            "btn_recenter",
+            "::PlayspaceRecenter",
+            "@/watch/recenter.svg",
+            "Я тут",
+            "Скинути моє положення сюди",
+        ),
         "room" => (
             "btn_room",
-            "::RoomToggle",
+            "::OverlayToggle room-menu",
             "@/watch/room.svg",
             "Кімната",
-            "Показати або сховати стіни й меблі кімнати",
+            "Меню кімнати: стіни, меблі, показати чи сховати",
         ),
         "edit" => (
             "btn_edit_mode",
@@ -257,6 +428,15 @@ pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
     let buttons = visible_buttons(app);
     build_buttons(&mut panel, app, &doc_params, buttons)?;
 
+    if buttons_collapsed() {
+        apply_commands(&mut panel, app, collapse_commands(true));
+    }
+    if app.session.config.watch_locked {
+        panel.state.locked = true;
+        apply_commands(&mut panel, app, lock_commands(true));
+    }
+    panel.fixed_scale = Some(WATCH_FIXED_SCALE);
+
     panel.on_notify = Some(Box::new({
         let name = WATCH_NAME;
         move |panel, app, event_data| {
@@ -287,6 +467,12 @@ pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
                 }
                 OverlayEventData::SettingsChanged => {
                     panel.layout.mark_redraw();
+
+                    let locked = app.session.config.watch_locked;
+                    if locked != panel.state.locked {
+                        panel.state.locked = locked;
+                        apply_commands(panel, app, lock_commands(locked));
+                    }
 
                     let buttons = visible_buttons(app);
                     if buttons != panel.state.buttons {
@@ -333,25 +519,21 @@ pub fn create_watch(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
         .timers
         .push(GuiTimer::new(Duration::from_millis(100), 0));
 
-    let positioning = Positioning::FollowHand {
-        hand: LeftRight::Left,
-        lerp: 1.0,
-    };
-
     panel.update_layout(app)?;
+
+    let look = WatchLook::of(&app.session.config);
 
     Ok(OverlayWindowConfig {
         name: WATCH_NAME.into(),
         z_order: Z_ORDER_WATCH,
         default_state: OverlayWindowState {
-            grabbable: false,
+            grabbable: !look.locked,
             interactable: true,
-            positioning,
-            transform: Affine3A::from_scale_rotation_translation(
-                Vec3::ONE * 0.115,
-                WATCH_ROT,
-                WATCH_POS,
-            ),
+            positioning: Positioning::FollowHand {
+                hand: look.hand(),
+                lerp: 1.0,
+            },
+            transform: look.transform(),
             angle_fade: true,
             ..OverlayWindowState::default()
         },

@@ -392,7 +392,7 @@ impl ParserState {
 							"skip" => {
 								let resolved = replace_vars(value, template_params);
 								//FIXME: this is always empty
-								if &*resolved == "1" {
+								if parse_bool(&resolved) == Some(true) {
 									continue 'children;
 								}
 							}
@@ -621,6 +621,16 @@ impl ParserContext<'_> {
 		}
 	}
 
+	fn parse_check_bool(&self, tag_name: &str, key: &str, value: &str, out: &mut bool) -> bool {
+		if let Some(value) = parse_bool(value) {
+			*out = value;
+			true
+		} else {
+			self.print_invalid_attrib(tag_name, key, value);
+			false
+		}
+	}
+
 	fn parse_check_i32(&self, tag_name: &str, key: &str, value: &str, num: &mut i32) -> bool {
 		if let Some(value) = parse_i32(value) {
 			*num = value;
@@ -639,6 +649,14 @@ impl ParserContext<'_> {
 			self.print_invalid_attrib(tag_name, key, value);
 			false
 		}
+	}
+}
+
+fn parse_bool(value: &str) -> Option<bool> {
+	match value {
+		"true" | "1" => Some(true),
+		"false" | "0" => Some(false),
+		_ => None,
 	}
 }
 
@@ -818,8 +836,7 @@ fn parse_tag_include(
 				path = Some(expand_path_from_kv(file, &pair.attrib, &pair.value));
 			}
 			"optional" => {
-				let mut optional_i32 = 0;
-				optional = ctx.parse_check_i32(TAG_NAME, &pair.attrib, &pair.value, &mut optional_i32) && optional_i32 == 1;
+				ctx.parse_check_bool(TAG_NAME, &pair.attrib, &pair.value, &mut optional);
 			}
 			_ => {
 				ctx.print_invalid_attrib(TAG_NAME, pair.attrib.as_ref(), pair.value.as_ref());
@@ -1087,25 +1104,16 @@ fn parse_widget_universal(ctx: &mut ParserContext, widget: &WidgetPair, attribs:
 				ctx.insert_id(&pair.value, widget.id);
 			}
 			"new_pass" => {
-				if let Some(num) = parse_i32(&pair.value) {
-					widget.widget.state().flags.new_pass = num != 0;
-				} else {
-					ctx.print_invalid_attrib(tag_name, &pair.attrib, &pair.value);
-				}
+				let flag = &mut widget.widget.state().flags.new_pass;
+				ctx.parse_check_bool(tag_name, &pair.attrib, &pair.value, flag);
 			}
 			"interactable" => {
-				if let Some(num) = parse_i32(&pair.value) {
-					widget.widget.state().flags.interactable = num != 0;
-				} else {
-					ctx.print_invalid_attrib(tag_name, &pair.attrib, &pair.value);
-				}
+				let flag = &mut widget.widget.state().flags.interactable;
+				ctx.parse_check_bool(tag_name, &pair.attrib, &pair.value, flag);
 			}
 			"consume_mouse_events" => {
-				if let Some(num) = parse_i32(&pair.value) {
-					widget.widget.state().flags.consume_mouse_events = num != 0;
-				} else {
-					ctx.print_invalid_attrib(tag_name, &pair.attrib, &pair.value);
-				}
+				let flag = &mut widget.widget.state().flags.consume_mouse_events;
+				ctx.parse_check_bool(tag_name, &pair.attrib, &pair.value, flag);
 			}
 			_ => {}
 		}
@@ -1123,7 +1131,7 @@ fn parse_child<'a>(
 		&& let Some(pair) = process_attrib(&file.template_parameters, ctx, "skip", skip)
 	{
 		let resolved = pair.value;
-		if &*resolved == "1" {
+		if parse_bool(&resolved) == Some(true) {
 			return Ok(ParseChildResult::default()); // do not parse this element
 		}
 	}
@@ -1533,4 +1541,167 @@ fn parse_document_root(
 fn get_asset_path_from_kv<'a>(file: &ParserFile, prefix: &str, key: &'a str, value: &'a str) -> AssetPathRc {
 	let key = key.strip_prefix(prefix).unwrap_or(key);
 	expand_path_from_kv(file, key, value)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+	use super::*;
+	use crate::{
+		assets::{AssetProvider, LangProvider},
+		components::checkbox::ComponentCheckbox,
+		font_config::WguiFontConfig,
+		i18n::LangsList,
+		layout::LayoutUpdateParams,
+		palette::WguiColorPalette,
+	};
+	use glam::Vec2;
+
+	struct TestAssets(&'static str /* the template */);
+
+	impl AssetProvider for TestAssets {
+		fn load_from_path(&mut self, path: &str) -> anyhow::Result<Vec<u8>> {
+			match path {
+				"test.xml" => Ok(self.0.into()),
+				"lang/en.json" => Ok(b"{}".into()),
+				_ => anyhow::bail!("{path} not found"),
+			}
+		}
+	}
+
+	struct TestLang;
+
+	impl LangsList for TestLang {
+		fn all_locale(&self) -> &'static [&'static str] {
+			&["en"]
+		}
+		fn default_lang(&self) -> &'static str {
+			"en"
+		}
+	}
+
+	impl LangProvider for TestLang {
+		fn langs_list(&self) -> &dyn LangsList {
+			self
+		}
+		fn forced_lang(&self) -> Option<&str> {
+			Some("en")
+		}
+	}
+
+	/// Builds a layout from a template, without a GPU
+	pub(crate) fn layout_from_xml(xml: &'static str) -> anyhow::Result<(Layout, ParserState)> {
+		let globals = WguiGlobals::new(
+			Box::new(TestAssets(xml)),
+			&TestLang,
+			&WguiFontConfig::default(),
+			PathBuf::new(),
+			WguiColorPalette::get_builtin("default"),
+		)?;
+		new_layout_from_assets(
+			&ParseDocumentParams {
+				globals,
+				path: AssetPathRef::BuiltIn("test.xml"),
+				extra: Default::default(),
+			},
+			LayoutParams::default(),
+		)
+	}
+
+	#[test]
+	fn bool_values() {
+		for (value, expected) in [
+			("true", Some(true)),
+			("1", Some(true)),
+			("false", Some(false)),
+			("0", Some(false)),
+			("", None),
+			("2", None),
+			("yes", None),
+		] {
+			assert_eq!(parse_bool(value), expected, "\"{value}\"");
+		}
+	}
+
+	#[test]
+	fn bools_in_templates() {
+		let (layout, state) = layout_from_xml(
+			r#"<layout version="2">
+				<elements>
+					<div id="default" />
+					<div id="words_on" new_pass="true" interactable="true" consume_mouse_events="true" />
+					<div id="words_off" new_pass="false" interactable="false" consume_mouse_events="false" />
+					<div id="numbers_on" new_pass="1" interactable="1" consume_mouse_events="1" />
+					<div id="numbers_off" new_pass="0" interactable="0" consume_mouse_events="0" />
+					<div id="invalid" new_pass="maybe" interactable="maybe" consume_mouse_events="maybe" />
+
+					<div id="skipped" skip="true" />
+					<div id="skipped_number" skip="1" />
+					<div id="not_skipped" skip="false" />
+					<include src="missing.xml" optional="true" />
+
+					<CheckBox id="checked" checked="true" />
+					<CheckBox id="checked_number" checked="1" />
+					<CheckBox id="unchecked" checked="false" />
+				</elements>
+			</layout>"#,
+		)
+		.unwrap();
+
+		for (id, new_pass, interactable, consume) in [
+			("default", false, true, false),
+			("words_on", true, true, true),
+			("words_off", false, false, false),
+			("numbers_on", true, true, true),
+			("numbers_off", false, false, false),
+			("invalid", false, true, false),
+		] {
+			let pair = state.fetch_widget(&layout.state, id).unwrap();
+			let flags = &pair.widget.state().flags;
+			assert_eq!(
+				(flags.new_pass, flags.interactable, flags.consume_mouse_events),
+				(new_pass, interactable, consume),
+				"{id}"
+			);
+		}
+
+		assert!(state.get_widget_id("skipped").is_err());
+		assert!(state.get_widget_id("skipped_number").is_err());
+		assert!(state.get_widget_id("not_skipped").is_ok());
+
+		for (id, checked) in [("checked", true), ("checked_number", true), ("unchecked", false)] {
+			let checkbox = state.fetch_component_as::<ComponentCheckbox>(id).unwrap();
+			assert_eq!(checkbox.get_checked(), checked, "{id}");
+		}
+	}
+
+	#[test]
+	fn missing_include_is_an_error_unless_optional() {
+		assert!(
+			layout_from_xml(r#"<layout version="2"><elements><include src="missing.xml" /></elements></layout>"#).is_err()
+		);
+	}
+
+	#[test]
+	fn label_wrap() {
+		let (mut layout, state) = layout_from_xml(
+			r#"<layout version="2">
+				<elements>
+					<div width="60" align_items="start"><label id="off" text="one two three four" size="20" wrap="false" /></div>
+					<div width="60" align_items="start"><label id="word" text="one two three four" size="20" wrap="true" /></div>
+					<div width="60" align_items="start"><label id="number" text="one two three four" size="20" wrap="1" /></div>
+				</elements>
+			</layout>"#,
+		)
+		.unwrap();
+		layout
+			.update(&mut LayoutUpdateParams {
+				size: Vec2::splat(500.0),
+				timestep_alpha: 0.0,
+			})
+			.unwrap();
+
+		let height = |id| layout.state.get_widget_size(state.get_widget_id(id).unwrap()).y;
+		assert!(height("word") > height("off") * 1.5, "{} {}", height("word"), height("off"));
+		assert_eq!(height("word"), height("number"));
+	}
 }

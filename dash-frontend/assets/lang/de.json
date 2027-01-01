@@ -88,6 +88,8 @@
 				"SPACE_DRAG": "Playspace ziehen",
 				"SPACE_ROTATE": "Playspace rotieren",
 				"SPACE_RESET": "Playspace zurücksetzen",
+				"SNAP_TURN_LEFT": "Schrittweise nach links drehen",
+				"SNAP_TURN_RIGHT": "Schrittweise nach rechts drehen",
 				"CLICK_MODIFIER_RIGHT": "Rechtsklick-Modifikator",
 				"CLICK_MODIFIER_MIDDLE": "Mittelklick-Modifier",
 				"MOVE_MOUSE": "Maus bewegen (falls standardmäßig aus)",
@@ -311,6 +313,14 @@
 	"DOWNLOADING_FILE": "Datei wird heruntergeladen...",
 	"FAILED_TO_LAUNCH_APPLICATION": "Starten der Anwendung fehlgeschlagen:",
 	"GAME_LAUNCHED": "Spiel gestartet",
+	"GAME_LAUNCHER": {
+		"ASK": "Steam fragen lassen",
+		"HOW_TO_START": "Wie dieses Spiel gestartet wird (wird gemerkt)",
+		"IN_VR": "In VR",
+		"IN_VR_OPENXR": "In VR (OpenXR)",
+		"NORMAL": "Normal",
+		"ON_DESKTOP": "Auf dem Desktop, ohne VR"
+	},
 	"GAME_LIST": {
 		"NO_GAMES_FOUND": "Keine Spiele gefunden",
 		"RUNNING_GAMES_LIST": "Liste der laufenden Spiele"

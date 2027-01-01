@@ -1,4 +1,9 @@
-use std::{collections::HashMap, rc::Rc};
+use std::{
+	collections::HashMap,
+	rc::Rc,
+	sync::mpsc,
+	time::{Duration, Instant, SystemTime},
+};
 
 use wgui::{
 	assets::AssetPathRef,
@@ -18,7 +23,7 @@ use wlx_common::async_executor::AsyncExecutor;
 use crate::{
 	frontend::FrontendTasks,
 	util::{
-		cached_fetcher::CoverArt,
+		cached_fetcher::{self, CoverArt},
 		popup_manager::PopupHolder,
 		steam_utils::{self, AppID, SteamUtils},
 	},
@@ -66,10 +71,32 @@ pub struct View {
 	id_label_page: WidgetID,
 	view_launcher: PopupHolder<views::game_launcher::View>,
 	steam_utils: SteamUtils,
+	/// what the list on the screen was made from, looked at again every `LOOK_EVERY`
+	manifests_stamp: u64,
+	cover_stamps: Vec<Option<SystemTime>>,
+	looked_at: Instant,
+	look: Option<mpsc::Receiver<Look>>,
 }
+
+struct Look {
+	manifests_stamp: u64,
+	manifests: Option<Vec<steam_utils::AppManifest>>, // only if the stamp changed
+	page: Vec<AppID>,
+	cover_stamps: Vec<Option<SystemTime>>,
+}
+
+/// how often an open list looks whether Steam has changed something
+const LOOK_EVERY: Duration = Duration::from_secs(5);
 
 impl ViewTrait for View {
 	fn update(&mut self, par: &mut ViewUpdateParams) -> anyhow::Result<()> {
+		if let Some(look) = self.look.as_ref().and_then(|rx| rx.try_recv().ok()) {
+			self.look = None;
+			self.looked_at = Instant::now();
+			self.take_look(look);
+		} else if self.look.is_none() && self.looked_at.elapsed() > LOOK_EVERY {
+			self.start_look();
+		}
 		while !self.tasks.is_empty() {
 			for task in self.tasks.drain() {
 				match task {
@@ -129,6 +156,10 @@ impl View {
 			id_label_page,
 			view_launcher: Default::default(),
 			steam_utils: params.steam_utils.clone(),
+			manifests_stamp: 0,
+			cover_stamps: Vec::new(),
+			looked_at: Instant::now(),
+			look: None,
 		})
 	}
 }
@@ -173,15 +204,70 @@ fn fill_game_list(
 }
 
 impl View {
+	/// Looks at the files of Steam in a thread of its own (a slow disk must not hold up the headset)
+	fn start_look(&mut self) {
+		let (tx, rx) = mpsc::channel();
+		let steam_utils = self.steam_utils.clone();
+		let old_stamp = self.manifests_stamp;
+		let page: Vec<AppID> = self.page_manifests(self.cur_page).iter().map(|m| m.app_id.clone()).collect();
+		std::thread::spawn(move || {
+			let manifests_stamp = steam_utils.manifests_stamp();
+			let manifests = (manifests_stamp != old_stamp)
+				.then(|| steam_utils.list_installed_games(steam_utils::GameSortMethod::PlayDateDesc).ok())
+				.flatten();
+			let cover_stamps = page.iter().map(|id| cached_fetcher::cover_stamp(id)).collect();
+			let _ = tx.send(Look { manifests_stamp, manifests, page, cover_stamps });
+		});
+		self.look = Some(rx);
+	}
+
+	/// Steam installed, removed or renamed a game, or got a new cover: the page is filled again. Nothing is
+	/// touched otherwise (a download writes its manifest all the time)
+	fn take_look(&mut self, look: Look) {
+		if let Some(now) = look.manifests {
+			self.manifests_stamp = look.manifests_stamp;
+			let same = now.len() == self.all_manifests.len()
+				&& now.iter().zip(&self.all_manifests).all(|(a, b)| a.app_id == b.app_id && a.name == b.name);
+			if !same {
+				log::info!("game list: Steam has changed, {} games now", now.len());
+				self.set_manifests(now);
+				self.tasks.push(Task::FillPage(self.cur_page));
+				return;
+			}
+		}
+		// (another page may have been opened meanwhile)
+		let same_page = self.page_manifests(self.cur_page).iter().map(|m| &m.app_id).eq(look.page.iter());
+		if same_page && self.cover_stamps != look.cover_stamps {
+			log::info!("game list: Steam has new covers");
+			self.tasks.push(Task::FillPage(self.cur_page));
+		}
+	}
+
+	fn page_manifests(&self, page_idx: u32) -> &[steam_utils::AppManifest] {
+		let n = self.all_manifests.len() as u32;
+		let (from, to) = ((page_idx * MAX_GAMES_PER_PAGE).min(n), ((page_idx + 1) * MAX_GAMES_PER_PAGE).min(n));
+		&self.all_manifests[from as usize..to as usize]
+	}
+
+	fn page_cover_stamps(&self) -> Vec<Option<SystemTime>> {
+		self.page_manifests(self.cur_page).iter().map(|m| cached_fetcher::cover_stamp(&m.app_id)).collect()
+	}
+
+	fn set_manifests(&mut self, manifests: Vec<steam_utils::AppManifest>) {
+		self.page_count = (manifests.len() as u32).div_ceil(MAX_GAMES_PER_PAGE).max(1);
+		self.cur_page = self.cur_page.min(self.page_count - 1);
+		self.all_manifests = manifests;
+	}
+
 	fn load_manifests(&mut self) {
+		self.manifests_stamp = self.steam_utils.manifests_stamp();
 		match self
 			.steam_utils
 			.list_installed_games(steam_utils::GameSortMethod::PlayDateDesc)
 		{
 			Ok(manifests) => {
-				self.page_count = (manifests.len() as u32 + MAX_GAMES_PER_PAGE) / MAX_GAMES_PER_PAGE;
-				self.all_manifests = manifests;
-				self.tasks.push(Task::FillPage(0));
+				self.set_manifests(manifests);
+				self.tasks.push(Task::FillPage(self.cur_page));
 			}
 			Err(e) => {
 				log::error!("Failed to list installed games: {e:?}");
@@ -199,7 +285,7 @@ impl View {
 	}
 
 	fn page_next(&mut self) {
-		if self.cur_page >= self.page_count - 1 {
+		if self.cur_page + 1 >= self.page_count {
 			return;
 		}
 		self.cur_page += 1;
@@ -210,10 +296,8 @@ impl View {
 		layout.remove_children(self.id_list_parent);
 		self.mounted_game_covers.clear();
 
-		let idx_from = (page_idx * MAX_GAMES_PER_PAGE).min(self.all_manifests.len() as u32);
-		let idx_to = ((page_idx + 1) * MAX_GAMES_PER_PAGE).min(self.all_manifests.len() as u32);
-
-		let page_manifests = &self.all_manifests[idx_from as usize..idx_to as usize];
+		self.cover_stamps = self.page_cover_stamps();
+		let page_manifests = self.page_manifests(page_idx).to_vec();
 
 		let mut text: Option<Translation> = None;
 
@@ -238,7 +322,7 @@ impl View {
 			},
 			executor,
 			&mut self.mounted_game_covers,
-			page_manifests,
+			&page_manifests,
 			&self.tasks,
 		)?;
 

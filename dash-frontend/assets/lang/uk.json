@@ -313,6 +313,14 @@
 	"DOWNLOADING_FILE": "Завантаження файлу...",
 	"FAILED_TO_LAUNCH_APPLICATION": "Не вдалося запустити застосунок:",
 	"GAME_LAUNCHED": "Гру запущено",
+	"GAME_LAUNCHER": {
+		"ASK": "Питати щоразу",
+		"HOW_TO_START": "Як запускати цю гру (запам'ятається)",
+		"IN_VR": "У VR",
+		"IN_VR_OPENXR": "У VR (OpenXR)",
+		"NORMAL": "Звичайно",
+		"ON_DESKTOP": "На екрані, без VR"
+	},
 	"GAME_LIST": {
 		"NO_GAMES_FOUND": "Ігор не знайдено",
 		"RUNNING_GAMES_LIST": "Список запущених ігор"

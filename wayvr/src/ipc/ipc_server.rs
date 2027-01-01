@@ -149,7 +149,7 @@ impl Connection {
             _ => anyhow::bail!("Client name is too long"),
         }
 
-        log::info!("IPC: Client \"{}\" connected.", handshake.client_name);
+        log::debug!("IPC: Client \"{}\" connected.", handshake.client_name);
 
         self.auth = Some(AuthInfo {
             client_name: handshake.client_name.clone(),
@@ -581,7 +581,7 @@ impl Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         if let Some(auth) = &self.auth {
-            log::info!("IPC: Client \"{}\" disconnected.", auth.client_name);
+            log::debug!("IPC: Client \"{}\" disconnected.", auth.client_name);
         }
     }
 }

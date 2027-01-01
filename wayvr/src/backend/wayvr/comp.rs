@@ -64,6 +64,7 @@ use crate::graphics::ExtentExt;
 use crate::ipc::event_queue::SyncEventQueue;
 
 use super::WayVRTask;
+use super::hit_test::toplevel_geometry_origin;
 
 pub struct Application {
     pub output: Output,
@@ -205,7 +206,8 @@ impl Application {
             Self::surface_logical_size(&root_surface).unwrap_or_else(|| self.output_logical_size());
 
         let mut target = Rectangle::from_size(root_size);
-        target.loc -= get_popup_toplevel_coords(&popup_kind);
+        target.loc -=
+            toplevel_geometry_origin(&root_surface) + get_popup_toplevel_coords(&popup_kind);
 
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
@@ -431,10 +433,8 @@ impl XdgShellHandler for Application {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.output.leave(surface.wl_surface());
 
-        if let Some(client) = surface.wl_surface().client() {
-            self.wayvr_tasks
-                .send(WayVRTask::DropToplevel(client.id(), surface.clone()));
-        }
+        // also when the client itself is already gone
+        self.wayvr_tasks.send(WayVRTask::DropToplevel(surface));
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {

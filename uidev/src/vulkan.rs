@@ -48,6 +48,12 @@ pub fn init_window(
 			.create_window(
 				Window::default_attributes()
 					.with_transparent(true)
+					.with_inner_size(
+						std::env::var("WIN")
+							.ok()
+							.and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?))))
+							.map_or(winit::dpi::LogicalSize::new(800.0, 600.0), |(w, h)| winit::dpi::LogicalSize::new(w, h)),
+					)
 					.with_title(title),
 			)
 			.unwrap(), // want panic

@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::mpsc;
+use std::sync::Mutex;
 use std::thread::JoinHandle;
 
 use drm_fourcc::DrmFormat;
@@ -50,12 +50,32 @@ pub enum PwChangeRequest {
     Stop,
 }
 
+/// Hands over the newest frame only. The compositor paints its few buffers in turn, so an old
+/// frame that waits in a queue is soon painted over, and with a full queue the last picture before
+/// the desktop goes static would be lost.
+struct NewestFrame<R>(Mutex<Option<R>>);
+
+impl<R> NewestFrame<R> {
+    const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Replaces a frame that was not picked up in time
+    fn put(&self, frame: R) {
+        let _replaced = self.0.lock().unwrap().replace(frame); // freed after the lock
+    }
+
+    fn take(&self) -> Option<R> {
+        self.0.lock().unwrap().take()
+    }
+}
+
 struct CaptureData<R>
 where
     R: Any + Send,
 {
     tx_ctrl: pw::channel::Sender<PwChangeRequest>,
-    rx_frame: mpsc::Receiver<R>,
+    newest_frame: Arc<NewestFrame<R>>,
 }
 
 pub struct PipewireCapture<R>
@@ -107,10 +127,13 @@ where
         user_data: U,
         receive_callback: fn(&U, WlxFrame) -> Option<R>,
     ) {
-        let (tx_frame, rx_frame) = mpsc::sync_channel(2);
+        let newest_frame = Arc::new(NewestFrame::new());
         let (tx_ctrl, rx_ctrl) = pw::channel::channel();
 
-        self.data = Some(CaptureData { tx_ctrl, rx_frame });
+        self.data = Some(CaptureData {
+            tx_ctrl,
+            newest_frame: newest_frame.clone(),
+        });
 
         self.handle = Some(std::thread::spawn({
             let name = self.name.clone();
@@ -122,7 +145,7 @@ where
                     name,
                     node_id,
                     formats,
-                    tx_frame,
+                    newest_frame,
                     rx_ctrl,
                     user_data,
                     receive_callback,
@@ -137,10 +160,7 @@ where
         true
     }
     fn receive(&mut self) -> Option<R> {
-        if let Some(data) = self.data.as_ref() {
-            return data.rx_frame.try_iter().last();
-        }
-        None
+        self.data.as_ref()?.newest_frame.take()
     }
     fn pause(&mut self) {
         if let Some(data) = &self.data {
@@ -155,13 +175,7 @@ where
     fn resume(&mut self) {
         if let Some(data) = &self.data {
             match data.tx_ctrl.send(PwChangeRequest::Resume) {
-                Ok(_) => {
-                    log::debug!(
-                        "{}: dropped {} old frames before resuming",
-                        self.name,
-                        data.rx_frame.try_iter().count()
-                    );
-                }
+                Ok(_) => (),
                 Err(_) => {
                     log::warn!("{}: disconnected, stopping stream", self.name);
                 }
@@ -175,7 +189,7 @@ fn main_loop<U, R>(
     name: Arc<str>,
     node_id: u32,
     dmabuf_formats: Vec<DrmFormat>,
-    sender: mpsc::SyncSender<R>,
+    newest_frame: Arc<NewestFrame<R>>,
     receiver: pw::channel::Receiver<PwChangeRequest>,
     user_data: U,
     receive_callback: fn(&U, WlxFrame) -> Option<R>,
@@ -244,11 +258,16 @@ where
                 log::info!("  format: {} ({:?})", info.format().as_raw(), info.format());
                 log::info!("  size: {}x{}", info.size().width, info.size().height);
                 log::info!("  modifier: {}", info.modifier());
-                let Ok(params_bytes) = obj_to_bytes(get_buffer_params()) else {
+                let (Ok(more_bytes), Ok(params_bytes)) = (
+                    obj_to_bytes(get_buffer_params(Some(MORE_BUFFERS))),
+                    obj_to_bytes(get_buffer_params(None)),
+                ) else {
                     log::warn!("{}: failed to serialize buffer params", name);
                     return;
                 };
-                let Some(params_pod) = Pod::from_bytes(&params_bytes) else {
+                let (Some(more_pod), Some(params_pod)) =
+                    (Pod::from_bytes(&more_bytes), Pod::from_bytes(&params_bytes))
+                else {
                     log::warn!("{}: failed to deserialize buffer params", name);
                     return;
                 };
@@ -267,7 +286,8 @@ where
                 .unwrap(); // want panic
                 let xform_pod = Pod::from_bytes(&xform_bytes).unwrap(); // want panic
 
-                let mut pods = [params_pod, header_pod, xform_pod];
+                // the first offer that suits the compositor wins
+                let mut pods = [more_pod, params_pod, header_pod, xform_pod];
                 if let Err(e) = stream.update_params(&mut pods) {
                     log::error!("{}: failed to update params: {}", name, e);
                 }
@@ -342,14 +362,7 @@ where
                             let frame = WlxFrame::Dmabuf(dmabuf);
 
                             if let Some(r) = receive_callback(&u, frame) {
-                                match sender.try_send(r) {
-                                    Ok(_) => (),
-                                    Err(mpsc::TrySendError::Full(_)) => (),
-                                    Err(mpsc::TrySendError::Disconnected(_)) => {
-                                        log::warn!("{}: disconnected, stopping stream", name);
-                                        let _ = stream.disconnect();
-                                    }
-                                }
+                                newest_frame.put(r);
                             }
                         }
                         DataType::MemFd => {
@@ -365,14 +378,7 @@ where
 
                             let frame = WlxFrame::MemFd(memfd);
                             if let Some(r) = receive_callback(&u, frame) {
-                                match sender.try_send(r) {
-                                    Ok(_) => (),
-                                    Err(mpsc::TrySendError::Full(_)) => (),
-                                    Err(mpsc::TrySendError::Disconnected(_)) => {
-                                        log::warn!("{}: disconnected, stopping stream", name);
-                                        let _ = stream.disconnect();
-                                    }
-                                }
+                                newest_frame.put(r);
                             }
                         }
                         DataType::MemPtr => {
@@ -385,14 +391,7 @@ where
 
                             let frame = WlxFrame::MemPtr(memptr);
                             if let Some(r) = receive_callback(&u, frame) {
-                                match sender.try_send(r) {
-                                    Ok(_) => (),
-                                    Err(mpsc::TrySendError::Full(_)) => (),
-                                    Err(mpsc::TrySendError::Disconnected(_)) => {
-                                        log::warn!("{}: disconnected, stopping stream", name);
-                                        let _ = stream.disconnect();
-                                    }
-                                }
+                                newest_frame.put(r);
                             }
                         }
                         _ => {
@@ -472,7 +471,15 @@ fn obj_to_bytes(obj: spa::pod::Object) -> Result<Vec<u8>, GenError> {
     .into_inner())
 }
 
-fn get_buffer_params() -> Object {
+/// Buffers are given back as soon as they are imported, so the time to draw one is what the
+/// compositor needs to go once around the others. KWin uses 3 unless asked for more (up to 4).
+const MORE_BUFFERS: ChoiceEnum<i32> = ChoiceEnum::Range {
+    default: 6,
+    min: 4,
+    max: 8,
+};
+
+fn get_buffer_params(count: Option<ChoiceEnum<i32>>) -> Object {
     let data_types = (1 << DataType::MemFd.as_raw())
         | (1 << DataType::MemPtr.as_raw())
         | (1 << DataType::DmaBuf.as_raw());
@@ -483,11 +490,19 @@ fn get_buffer_params() -> Object {
         value: Value::Int(data_types),
     };
 
-    spa::pod::object!(
+    let mut obj = spa::pod::object!(
         spa::utils::SpaTypes::ObjectParamBuffers,
         spa::param::ParamType::Buffers,
         property,
-    )
+    );
+    if let Some(count) = count {
+        obj.properties.push(Property {
+            key: spa::sys::SPA_PARAM_BUFFERS_buffers,
+            flags: PropertyFlags::empty(),
+            value: Value::Choice(ChoiceValue::Int(Choice(ChoiceFlags::empty(), count))),
+        });
+    }
+    obj
 }
 
 fn get_meta_object(key: u32, size: usize) -> Object {
@@ -625,5 +640,35 @@ fn spa_to_fourcc(spa: VideoFormat) -> DrmFourcc {
         VideoFormat::ABGR_210LE => DrmFourcc::Abgr2101010,
         VideoFormat::xBGR_210LE => DrmFourcc::Xbgr2101010,
         _ => panic!("Unsupported format"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slow_consumer_gets_the_newest_frame() {
+        let frames = NewestFrame::new();
+        assert_eq!(frames.take(), None);
+        for frame in 1..=5 {
+            frames.put(frame);
+        }
+        assert_eq!(frames.take(), Some(5));
+        assert_eq!(frames.take(), None); // each frame is handed out once
+        frames.put(6);
+        assert_eq!(frames.take(), Some(6));
+    }
+
+    #[test]
+    fn frames_nobody_took_are_freed() {
+        let image = Arc::new(());
+        let frames = NewestFrame::new();
+        for _ in 0..5 {
+            frames.put(image.clone());
+            assert_eq!(Arc::strong_count(&image), 2);
+        }
+        drop(frames);
+        assert_eq!(Arc::strong_count(&image), 1);
     }
 }

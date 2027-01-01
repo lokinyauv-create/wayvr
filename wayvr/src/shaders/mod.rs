@@ -19,6 +19,13 @@ pub mod frag_grid {
     }
 }
 
+pub mod frag_camera {
+    vulkano_shaders::shader! {
+        ty: "fragment",
+        path: "src/shaders/camera.frag",
+    }
+}
+
 pub mod frag_screen {
     vulkano_shaders::shader! {
         ty: "fragment",

@@ -1,0 +1,105 @@
+{
+    "version": 1,
+    "floorHeight": 0.0,
+    "floor": {
+        "activeIndex": 1,
+        "levels": [
+            "VkZMVgIAAABkCgAAckDAjQAAAAAAAAAAAACAvzMAAAAAAAAAAAAAAAAAAAABAACAPwrXIz0AAAAAAQAAAEAK16M9AAAAAAEAAEBAj8L1PQAAAAABAACAQArXIz4AAAAAAQAAoEAAAAAAAAAAAAEAAMBACtcjPQAAAAABAAAAAArXoz0AAIA/AQAAgD+PwvU9AACAPwAAAABACtcjPgAAgD8AAABAQAAAAAAAAIA/AAAAgEAK1yM9AACAPwAAAKBACtejPQAAgD8AAADAQI/C9T0AAIA/AQAAAAAK1yM+AAAAQAEAAIA/AAAAAAAAAEAAAAAAQArXIz0AAABAAAAAQEAK16M9AAAAQAAAAIBAj8L1PQAAAEAAAACgQArXIz4AAABAAAAAwEAAAAAAAAAAQAEAAAAACtcjPQAAQEABAACAPwrXoz0AAEBAAAAAAECPwvU9AABAQAAAAEBACtcjPgAAQEAAAACAQAAAAAAAAEBAAAAAoEAK1yM9AABAQAAAAMBACtejPQAAQEABAAAAAI/C9T0AAIBAAQAAgD8K1yM+AACAQAAAAABAAAAAAAAAgEAAAABAQArXIz0AAIBAAAAAgEAK16M9AACAQAAAAKBAj8L1PQAAgEAAAADAQArXIz4AAIBAAQAAAAAAAAAAAACgQAEAAIA/CtcjPQAAoEAAAAAAQArXoz0AAKBAAAAAQECPwvU9AACgQAAAAIBACtcjPgAAoEAAAACgQAAAAAAAAKBAAAAAwEAK1yM9AACgQAEAAAAACtejPQAAwEABAACAP4/C9T0AAMBAAQAAAEAK1yM+AADAQAEAAEBAAAAAAAAAwEABAACAQArXIz0AAMBAAQAAoEAK16M9AADAQAEAAMBAj8L1PQAAwEABAAAAP+Olmz0zMzM/AgAAsEBrke09ZmaGQAJMAAAACAAAADEAAAABAAAAAQD///////////////8xAAAACAAAAAcAAAAAAP///////////////wEAAAACAAAACAAAAAAE////////////////AgAAAAkAAAAIAAAAAAD///////////////8CAAAAAwAAAAoAAAAABP///////////////wIAAAAKAAAACQAAAAAA////////////////AwAAAAQAAAAKAAAAAAT///////////////8EAAAACwAAAAoAAAAAAP///////////////wQAAAAFAAAADAAAAAAE////////////////BAAAAAwAAAALAAAAAAD///////////////8FAAAABgAAAAwAAAAABP///////////////wYAAAANAAAADAAAAAEE////////////////BwAAAAgAAAAOAAAAAAL///////////////8IAAAADwAAAA4AAAAAAP///////////////wgAAAAJAAAAEAAAAAAA////////////////CAAAABAAAAAPAAAAAAD///////////////8JAAAACgAAABAAAAAAAP///////////////woAAAARAAAAEAAAAAAA////////////////CgAAAAsAAAASAAAAAAD///////////////8KAAAAEgAAABEAAAAAAP///////////////wsAAAAMAAAAEgAAAAAA////////////////DAAAABMAAAASAAAAAAD///////////////8MAAAADQAAABQAAAABAf///////////////wwAAAAUAAAAEwAAAAAA////////////////DgAAAA8AAAAWAAAAAAD///////////////8OAAAAFgAAABUAAAAAAv///////////////w8AAAAQAAAAFgAAAAAA////////////////EAAAABcAAAAWAAAAAAD///////////////8QAAAAEQAAABgAAAAAAP///////////////xAAAAAYAAAAFwAAAAAA////////////////EQAAABIAAAAYAAAAAAD///////////////8SAAAAGQAAABgAAAAAAP///////////////xIAAAATAAAAGgAAAAAA////////////////EgAAABoAAAAZAAAAAAD///////////////8TAAAAFAAAABoAAAAAAP///////////////xQAAAAbAAAAGgAAAAAE////////////////FQAAABYAAAAcAAAAAAL///////////////8WAAAAHQAAABwAAAAAAP///////////////xYAAAAXAAAAHgAAAAAA////////////////FgAAAB4AAAAdAAAAAAD///////////////8XAAAAGAAAAB4AAAAAAP///////////////xgAAAAfAAAAHgAAAAAA////////////////GAAAABkAAAAgAAAAAAD///////////////8YAAAAIAAAAB8AAAAAAP///////////////xkAAAAaAAAAIAAAAAAA////////////////GgAAACEAAAAgAAAAAAD///////////////8iAAAAMgAAABsAAAAAAv///////////////xoAAAAbAAAAMgAAAAAA////////////////HAAAAB0AAAAkAAAAAAD///////////////8cAAAAJAAAACMAAAAAAv///////////////x0AAAAeAAAAJAAAAAAA////////////////HgAAACUAAAAkAAAAAAD///////////////8eAAAAHwAAACYAAAAAAP///////////////x4AAAAmAAAAJQAAAAAA////////////////HwAAACAAAAAmAAAAAAD///////////////8gAAAAJwAAACYAAAAAAP///////////////yAAAAAhAAAAKAAAAAAA////////////////IAAAACgAAAAnAAAAAAD///////////////8iAAAAKQAAADIAAAAABP///////////////ygAAAAyAAAAKQAAAAAA////////////////IwAAACQAAAAqAAAAAAL///////////////8kAAAAKwAAACoAAAAAAf///////////////yQAAAAlAAAALAAAAAAA////////////////JAAAACwAAAArAAAAAAH///////////////8lAAAAJgAAACwAAAAAAP///////////////yYAAAAtAAAALAAAAAAB////////////////JgAAACcAAAAuAAAAAAD///////////////8mAAAALgAAAC0AAAAAAf///////////////ycAAAAoAAAALgAAAAAA////////////////KAAAAC8AAAAuAAAAAAH///////////////8oAAAAKQAAADAAAAAAAf///////////////ygAAAAwAAAALwAAAAAB////////////////MQAAAAcAAAAAAAAAAAH///////////////8AAAAAAQAAADEAAAAABP///////////////zIAAAAoAAAAIQAAAAAA////////////////IQAAABoAAAAyAAAAAAD///////////////8B",
+            "VkZMVgIAAAAcBQAAqmg2EAEAAAAAAEBAAAAAvxsAAAAAAAAAAAAAAAAAAAABAACAPwrXIz0AAAAAAQAAAEAK16M9AAAAAAEAAEBAj8L1PQAAAAABAACAQArXIz4AAAAAAQAAAAAAAAAAAACAPwEAAIA/CtcjPQAAgD8AAAAAQArXoz0AAIA/AAAAQECPwvU9AACAPwAAAIBACtcjPgAAgD8BAAAAAAAAAAAAAABAAQAAgD8K1yM9AAAAQAAAAABACtejPQAAAEAAAABAQI/C9T0AAABAAAAAgEAK1yM+AAAAQAEAAAAAAAAAAAAAQEABAACAPwrXIz0AAEBAAAAAAEAK16M9AABAQAAAAEBAj8L1PQAAQEAAAACAQArXIz4AAEBAAQAAAAAAAAAAAACAQAEAAIA/CtcjPQAAgEABAAAAQArXoz0AAIBAAQAAQECPwvU9AACAQAEAAIBACtcjPgAAgEABAAAAPwrXozwzMzM/AgAAYEApXA8+zcwMQAIkAAAABgAAABkAAAABAAAAAQD///////////////8ZAAAABgAAAAUAAAAAAP///////////////wEAAAACAAAABgAAAAAE////////////////AgAAAAcAAAAGAAAAAAD///////////////8CAAAAAwAAAAgAAAAABP///////////////wIAAAAIAAAABwAAAAAA////////////////AwAAAAQAAAAIAAAAAAT///////////////8EAAAACQAAAAgAAAAABP///////////////wUAAAAGAAAACgAAAAAC////////////////BgAAAAsAAAAKAAAAAAD///////////////8GAAAABwAAAAwAAAAAAP///////////////wYAAAAMAAAACwAAAAEA////////////////BwAAAAgAAAAMAAAAAAD///////////////8IAAAADQAAAAwAAAAAAP///////////////w4AAAAaAAAACQAAAAAC////////////////CAAAAAkAAAAaAAAAAAD///////////////8KAAAACwAAABAAAAAAAP///////////////woAAAAQAAAADwAAAAAC////////////////CwAAAAwAAAAQAAAAAAD///////////////8MAAAAEQAAABAAAAAAAP///////////////wwAAAANAAAAEgAAAAAA////////////////DAAAABIAAAARAAAAAAD///////////////8OAAAAEwAAABoAAAABBP///////////////xIAAAAaAAAAEwAAAAAA////////////////DwAAABAAAAAUAAAAAAL///////////////8QAAAAFQAAABQAAAAAAf///////////////xAAAAARAAAAFgAAAAAA////////////////EAAAABYAAAAVAAAAAAH///////////////8RAAAAEgAAABYAAAAAAP///////////////xIAAAAXAAAAFgAAAAAB////////////////EgAAABMAAAAYAAAAAAH///////////////8SAAAAGAAAABcAAAAAAf///////////////xkAAAAFAAAAAAAAAAAB////////////////AAAAAAEAAAAZAAAAAAT///////////////8aAAAAEgAAAA0AAAAAAP///////////////w0AAAAIAAAAGgAAAAAA////////////////AA=="
+        ]
+    },
+    "ceiling": {
+        "surfaces": [
+            "opaque-surface-0",
+            "opaque-surface-1"
+        ]
+    },
+    "nav": {
+        "grid": "TlZHVgIAAADoAQAAIq5eNQAAAD8eAAAAAAAAAAAAAAAAAAAAAAA8BAAAAAAAAAAAAQAAAAAAFAQAAAAAAAAAAAIAAAAAABQEAAAAAAAAAAADAAAAAAAUBAAAAAAAAAAABAAAAAAAPAQBAAAAAAAAAAAAAAACABQEAQAAAAAAAAABAAAAAgAUBAEAAAAAAAAAAgAAAAIAFAQBAAAAAAAAAAMAAAACADwEAQAAAAAAAAAEAAAAAgAUBAIAAAAAAAAAAAAAAAQAFAICAAAAAAAAAAEAAAAEABQCAgAAAAAAAAACAAAABAA8AgIAAAAAAAAAAwAAAAQAFAICAAAAAAAAAAQAAAAEABQCAwAAAAAAAAAAAAAABgAUBAMAAAAAAAAAAQAAAAYAPAQDAAAAAAAAAAIAAAAGABQEAwAAAAAAAAADAAAABgAUBAMAAAAAAAAABAAAAAYAFAQEAAAAAAAAAAAAAAAIADwEBAAAAAAAAAABAAAACAAUBAQAAAAAAAAAAgAAAAgAFAQEAAAAAAAAAAMAAAAIABQEBAAAAAAAAAAEAAAACAA8BAUAAAAAAAAAAAAAAAoAFAQFAAAAAAAAAAEAAAAKABQEBQAAAAAAAAACAAAACgAUBAUAAAAAAAAAAwAAAAoAPAQFAAAAAAAAAAQAAAAKABQE"
+    },
+    "air": {
+        "grid": "TlZBVgMAAAA8AQAAU+uVewAAAD8MAAAAAAAAAAAAAAAAAAAAGQBFARQEAQAARQEBAABFAQAAAAAAAAAAAQAAABkARQEUBAEAAEUBAQAARQEAAAAAAAAAAAIAAAAZAEUBFAQBAABFAQABAAAAAAAAAAAAAAAZAEUBFAQBAABFAQEAAEUBAQAAAAAAAAABAAAAGQBFARQEAQAARQEBAABFAQEAAAAAAAAAAgAAABkARQEUBAEAAEUBAAIAAAAAAAAAAAAAABkARQEUBAEAAEUBAQAARQECAAAAAAAAAAEAAAAZAEUBFAQBAABFAQEAAEUBAgAAAAAAAAACAAAAGQBFARQEAQAARQEAAwAAAAAAAAAAAAAAGQBFARQEAAEAAEUBAwAAAAAAAAABAAAAGQBFARQEAAEAAEUBAwAAAAAAAAACAAAAGQBFARQEAAA=",
+        "volumeTop": 3.5,
+        "volumeBottom": 0.25
+    },
+    "blocks": [
+        {
+            "blockId": "wall",
+            "position": {
+                "x": 2.0,
+                "y": 0.0,
+                "z": 3.0
+            },
+            "rotation": {
+                "x": 0.0,
+                "y": 0.7071067690849304,
+                "z": 0.0,
+                "w": 0.7071067690849304
+            },
+            "scale": {
+                "x": 5.0,
+                "y": 2.5999999046325685,
+                "z": 0.11999999731779099
+            },
+            "parameters": [
+                {
+                    "key": "wall.uid",
+                    "value": "42"
+                },
+                {
+                    "key": "wall.jointA",
+                    "value": "7"
+                },
+                {
+                    "key": "wall.openings",
+                    "value": "[]"
+                }
+            ]
+        },
+        {
+            "blockId": "nexus",
+            "position": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+            },
+            "rotation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0,
+                "w": 1.0
+            },
+            "scale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "parameters": []
+        },
+        {
+            "blockId": "spawner",
+            "position": {
+                "x": -3.0,
+                "y": 0.0,
+                "z": 1.0
+            },
+            "rotation": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0,
+                "w": 1.0
+            },
+            "scale": {
+                "x": 1.0,
+                "y": 1.0,
+                "z": 1.0
+            },
+            "parameters": [
+                {
+                    "key": "group.id",
+                    "value": "9"
+                }
+            ]
+        }
+    ]
+}

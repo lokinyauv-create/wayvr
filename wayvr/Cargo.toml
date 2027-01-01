@@ -90,6 +90,7 @@ ovr_overlay = {
   rev = "e477bd2a9e04293ea68c1e7529ef2cb131f32acc",
   features = [
     "ovr_input",
+    "ovr_screenshots",
     "ovr_system",
   ],
   optional = true
@@ -97,6 +98,7 @@ ovr_overlay = {
 prost = { version = "0.14.4", optional = true }
 pure-rust-locales = "0.8.2"
 rosc = { version = "0.11.4", optional = true }
+rqrr = { version = "0.11.0", default-features = false }  # QR codes in photos (hand_frame)
 spellbook = "0.4.2"
 ureq = "3.3.0"
 serde_yaml = "0.9.33"

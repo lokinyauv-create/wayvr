@@ -1,0 +1,48 @@
+<layout version="2">
+  <macro name="decorative_rect"
+    padding="8" color="background"
+    border="2" border_color="outline" round="8" />
+
+  <macro name="button_style" padding="8" border="2" round="8" align_items="center" justify_content="center" />
+
+  <template name="StrideButton">
+    <Button macro="button_style" _press="::StrideCmd ${cmd}" width="100%">
+      <label text="${text}" size="16" weight="bold" wrap="1" align="center" />
+    </Button>
+  </template>
+
+  <elements>
+    <!-- Slides out of the watch like the tracker panel (see overlays/stridewalk.rs).
+         Talks to the stridewalk program (walking in place -> left stick). -->
+    <div padding="32" interactable="0" flex_direction="column" gap="8">
+      <div flex_direction="column" gap="8" width="360">
+        <rectangle macro="decorative_rect" flex_direction="column" gap="6">
+          <label text="Ходьба на місці" size="20" weight="bold" color="on_background" />
+          <label text="Програма ходьби не запущена" _source="stridewalk" size="16" wrap="1" color="on_background_variant" />
+        </rectangle>
+
+        <rectangle macro="decorative_rect" flex_direction="column" gap="6">
+          <label text="Світиться — увімкнено" size="14" color="on_background_variant" align="center" />
+          <StrideButton cmd="toggle enabled" text="Ходьба на місці" />
+          <StrideButton cmd="toggle room" text="Ходьба по кімнаті теж рухає" />
+          <StrideButton cmd="toggle jump" text="Стрибок у грі (стрибнула — аватар стрибає)" />
+        </rectangle>
+
+        <rectangle macro="decorative_rect" flex_direction="column" gap="6">
+          <label text="Швидкість" size="16" weight="bold" color="on_background" />
+          <div flex_direction="row" gap="6">
+            <StrideButton cmd="speed -" text="Повільніше" />
+            <StrideButton cmd="speed +" text="Швидше" />
+          </div>
+          <label text="Чим вище піднімаєш ноги — тим швидше" size="14" wrap="1" color="on_background_variant" align="center" />
+        </rectangle>
+
+        <rectangle macro="decorative_rect" flex_direction="column" gap="6">
+          <StrideButton cmd="box" text="Щось не так — зберегти останні 2 хвилини" />
+          <StrideButton cmd="toggle rec" text="Запис рухів (для налаштування)" />
+          <label text="Ходи й кажи вголос, що робиш" size="14" wrap="1" color="on_background_variant" align="center" />
+        </rectangle>
+      </div>
+    </div>
+  </elements>
+</layout>

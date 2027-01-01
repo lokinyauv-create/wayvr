@@ -55,23 +55,64 @@ fn is_supported_config_file(path: &Path) -> bool {
     if path.is_dir() {
         return false;
     }
-    match path.extension().and_then(|e| e.to_str()) {
-        Some(ext) => {
-            for sup in SUPPORTED_EXTESIONS {
-                if sup.eq_ignore_ascii_case(ext) {
-                    return true;
-                }
-            }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    if SUPPORTED_EXTESIONS.iter().any(|sup| sup.eq_ignore_ascii_case(ext)) {
+        return true;
+    }
+    // copies kept next to the settings are not a mistake
+    if !["", "bak", "old", "orig", "tmp", "broken"].iter().any(|known| {
+        ext.split('-').next().is_some_and(|start| start.eq_ignore_ascii_case(known))
+    }) {
+        log::warn!("Unsupported file extension, ignoring {}", path.display());
+    }
+    false
+}
 
-            log::error!(
-                "Unsupported file extension: \".{}\" in {}. Ignoring file.",
-                ext,
-                path.to_string_lossy()
-            );
-            debug_assert!(false);
-            false
+/// Copies of the settings that worked at the last start
+fn last_good_dir() -> PathBuf {
+    config_io::get_config_root().join("last-good")
+}
+
+/// Reads the settings, each file on top of the ones before it. A file that cannot be used (power went off
+/// while it was being saved, a typo) must not keep WayVR from starting: its copy from `last_good` is taken
+/// instead, or the file is left out. Returns the settings and the files that were not usable.
+fn read_layers<ConfigData>(files: &[PathBuf], last_good: &Path) -> (ConfigData, Vec<PathBuf>)
+where
+    ConfigData: for<'de> Deserialize<'de>,
+{
+    fn build<C: for<'de> Deserialize<'de>>(files: &[PathBuf]) -> Result<C, config::ConfigError> {
+        files
+            .iter()
+            .fold(Config::builder(), |b, f| b.add_source(File::from(f.as_path())))
+            .build()?
+            .try_deserialize::<C>()
+    }
+
+    let mut good: Vec<PathBuf> = vec![];
+    let mut broken = vec![];
+    for file in files {
+        good.push(file.clone());
+        let Err(e) = build::<ConfigData>(&good) else {
+            continue;
+        };
+        error!("Could not read {}: {e}", file.display());
+        good.pop();
+        broken.push(file.clone());
+
+        let copy = last_good.join(file.file_name().unwrap_or_default());
+        if copy.is_file() {
+            good.push(copy);
+            if build::<ConfigData>(&good).is_ok() {
+                log::warn!("Using the last good copy of {}", file.display());
+            } else {
+                good.pop();
+            }
         }
-        _ => false,
+    }
+
+    match build(&good) {
+        Ok(config) => (config, broken),
+        Err(e) => panic!("Failed to deserialize settings: {e}"),
     }
 }
 
@@ -82,7 +123,7 @@ pub fn load_config_with_conf_d<ConfigData>(
 where
     ConfigData: for<'de> Deserialize<'de>,
 {
-    let mut settings_builder = Config::builder();
+    let mut files = vec![];
 
     // Add files from conf.d directory
     let path_conf_d = ctype.get_conf_d_path();
@@ -90,15 +131,14 @@ where
     for mut base_conf in [config_io::get_config_root(), path_conf_d.clone()] {
         base_conf.push(root_config_filename);
         if base_conf.exists() {
-            log::info!("Loading config file: {}", base_conf.to_string_lossy());
-            settings_builder = settings_builder.add_source(File::from(base_conf));
+            files.push(base_conf);
         }
     }
 
     if let Ok(paths_unsorted) = std::fs::read_dir(path_conf_d) {
         let mut paths: Vec<_> = paths_unsorted
             .filter_map(|r| match r {
-                Ok(entry) if is_supported_config_file(&entry.path()) => Some(entry),
+                Ok(entry) if is_supported_config_file(&entry.path()) => Some(entry.path()),
                 Ok(_other) => None,
                 Err(e) => {
                     error!("Failed to read conf.d directory: {e}");
@@ -107,24 +147,32 @@ where
             })
             .collect();
         // Sort paths alphabetically
-        paths.sort_by_key(std::fs::DirEntry::path);
-        for path in paths {
-            log::info!("Loading config file: {}", path.path().to_string_lossy());
-            settings_builder = settings_builder.add_source(File::from(path.path()));
-        }
+        paths.sort();
+        files.extend(paths);
+    }
+    for file in &files {
+        log::info!("Loading config file: {}", file.to_string_lossy());
     }
 
-    match settings_builder.build() {
-        Ok(settings) => match settings.try_deserialize::<ConfigData>() {
-            Ok(config) => config,
-            Err(e) => {
-                panic!("Failed to deserialize settings: {e}");
+    let last_good = last_good_dir();
+    let (config, broken) = read_layers(&files, &last_good);
+
+    for file in &broken {
+        // kept for a look later; WayVR saves a new one in its place
+        let _ = std::fs::copy(file, file.with_added_extension("broken"));
+    }
+    if broken.is_empty() {
+        let _ = std::fs::create_dir_all(&last_good);
+        for file in [get_settings_path(), get_state_path()] {
+            if let (Ok(text), Some(name)) = (std::fs::read(&file), file.file_name()) {
+                let copy = last_good.join(name);
+                if std::fs::read(&copy).ok().as_ref() != Some(&text) {
+                    let _ = config_io::write_atomic(&copy, &text);
+                }
             }
-        },
-        Err(e) => {
-            panic!("Failed to build settings: {e}");
         }
     }
+    config
 }
 
 pub fn load_general_config() -> GeneralConfig {
@@ -163,6 +211,13 @@ pub struct AutoSettings {
     pub watch_tilt_deg: f32,
     pub watch_opacity: f32,
     pub watch_autohide: bool,
+    pub watch_place: Option<wlx_common::watch_place::WatchPlace>,
+    pub watch_locked: bool,
+    pub hand_frame: bool,
+    pub hand_frame_eye: wlx_common::hand_frame::AimEye,
+    pub hand_frame_care: wlx_common::hand_frame::PoseCare,
+    pub hand_frame_scale: f32,
+    pub hand_frame_copy: bool,
     pub block_game_input_on_click_only: bool,
     pub scroll_with_left_stick: bool,
     pub block_poses_on_kbd_interaction: bool,
@@ -260,6 +315,13 @@ pub fn save_settings(config: &GeneralConfig) -> anyhow::Result<()> {
         watch_tilt_deg: config.watch_tilt_deg,
         watch_opacity: config.watch_opacity,
         watch_autohide: config.watch_autohide,
+        watch_place: config.watch_place,
+        watch_locked: config.watch_locked,
+        hand_frame: config.hand_frame,
+        hand_frame_eye: config.hand_frame_eye,
+        hand_frame_care: config.hand_frame_care,
+        hand_frame_scale: config.hand_frame_scale,
+        hand_frame_copy: config.hand_frame_copy,
         block_game_input_on_click_only: config.block_game_input_on_click_only,
         scroll_with_left_stick: config.scroll_with_left_stick,
         block_poses_on_kbd_interaction: config.block_poses_on_kbd_interaction,
@@ -320,7 +382,7 @@ pub fn save_settings(config: &GeneralConfig) -> anyhow::Result<()> {
     };
 
     let json = serde_json::to_string_pretty(&conf).unwrap(); // want panic
-    std::fs::write(get_settings_path(), json)?;
+    config_io::write_later(get_settings_path(), json);
 
     log::info!("Saved settings.");
     Ok(())
@@ -351,7 +413,7 @@ pub fn save_state(config: &GeneralConfig) -> anyhow::Result<()> {
     };
 
     let json = serde_json::to_string_pretty(&conf).unwrap(); // want panic
-    std::fs::write(get_state_path(), json)?;
+    config_io::write_later(get_state_path(), json);
 
     log::info!("State was saved successfully.");
     Ok(())
@@ -362,5 +424,94 @@ pub fn none_if_0(val: f32) -> Option<f32> {
         None
     } else {
         Some(val)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wlx_common::watch_place::WatchPlace;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("wayvr-config-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("last-good")).unwrap();
+        dir
+    }
+
+    fn write(path: PathBuf, text: &str) -> PathBuf {
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_new_user_gets_the_defaults() {
+        let (config, broken) = read_layers::<GeneralConfig>(&[], Path::new("/nonexistent"));
+        assert!(broken.is_empty());
+        assert!(config.watch_place.is_none() && !config.watch_locked);
+    }
+
+    #[test]
+    fn the_place_of_the_watch_survives_a_restart() {
+        let dir = temp_dir("watch");
+        let (mut config, _) = read_layers::<GeneralConfig>(&[], &dir);
+        let place = WatchPlace {
+            pos: [-0.08, 0.05, 0.2],
+            rot: [0.5, -0.5, 0.5, 0.5],
+            scale: 1.17,
+        };
+        config.watch_place = Some(place);
+        config.watch_locked = true;
+        let file = write(
+            dir.join("zz-saved-config.json5"),
+            &serde_json::to_string_pretty(&config).unwrap(),
+        );
+        let (again, broken) = read_layers::<GeneralConfig>(&[file], &dir);
+        assert!(broken.is_empty(), "{broken:?}");
+        assert_eq!(again.watch_place, Some(place));
+        assert!(again.watch_locked);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_file_does_not_stop_the_start() {
+        let dir = temp_dir("broken");
+        let last_good = dir.join("last-good");
+        let mine = write(dir.join("a.yaml"), "scroll_speed: 2.5\n");
+        for half in ["", "{ \"watch_scale\": 1.2", "{ \"watch_scale\": \"big\" }", "\0\0\0\0"] {
+            let saved = write(dir.join("zz-saved-config.json5"), half);
+            let files = [mine.clone(), saved.clone()];
+
+            // no good copy yet: this file is left out, the others count
+            let _ = std::fs::remove_file(last_good.join("zz-saved-config.json5"));
+            let (config, broken) = read_layers::<GeneralConfig>(&files, &last_good);
+            assert_eq!(config.scroll_speed, 2.5);
+            assert_eq!(config.watch_scale, 1.0);
+            assert_eq!(broken, if half.is_empty() && broken.is_empty() { vec![] } else { vec![saved.clone()] });
+
+            // with a good copy the settings come back
+            if !broken.is_empty() {
+                write(last_good.join("zz-saved-config.json5"), "{ \"watch_scale\": 1.25 }");
+                let (config, broken) = read_layers::<GeneralConfig>(&files, &last_good);
+                assert_eq!(config.scroll_speed, 2.5);
+                assert_eq!(config.watch_scale, 1.25);
+                assert_eq!(broken, vec![saved]);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_next_to_the_settings_are_not_settings() {
+        for (name, yes) in [
+            ("zz-saved-config.json5", true),
+            ("pw_tokens.YAML", true),
+            ("zz-saved-config.json5.bak-before-grid", false),
+            ("zz-saved-config.json5.broken", false),
+            (".zz-saved-config.json5.tmp", false),
+            ("readme", false),
+        ] {
+            assert_eq!(is_supported_config_file(Path::new(name)), yes, "{name}");
+        }
     }
 }

@@ -50,6 +50,16 @@ impl PlayspaceMover {
     ) {
         // the floor button is a single deliberate action and stays; dragging/rotating never runs
         if !MOVES_ZONE && !matches!(task, PlayspaceTask::FixFloor) {
+            if matches!(task, PlayspaceTask::Recenter) {
+                // the watch button «Я тут» must not look dead
+                crate::overlays::toast::Toast::new(
+                    wlx_common::overlays::ToastTopic::System,
+                    Some(wgui::i18n::Translation::from_raw_text("Я тут")),
+                    wgui::i18n::Translation::from_raw_text("Лише в Monado: SteamVR зону не рухаємо"),
+                )
+                .with_timeout(3.0)
+                .submit(app);
+            }
             log::debug!("Ignoring playspace task: zone changes are disabled");
             return;
         }

@@ -3,10 +3,11 @@ use std::{
     collections::{HashMap, VecDeque},
     rc::Rc,
     sync::atomic::Ordering,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context;
-use glam::{Affine3A, Quat, Vec3, Vec3A};
+use glam::{Affine3A, Quat, Vec3};
 use slotmap::{Key, SecondaryMap, SlotMap};
 use wgui::{i18n::Translation, log::LogErr};
 use wlx_common::{
@@ -28,8 +29,9 @@ use crate::{
         keyboard::{KEYBOARD_NAME, create_keyboard},
         passthrough::{PASSTHRU_PREFIX, new_passthru},
         screen::create_screens,
+        stridewalk::{STRIDEWALK_NAME, create_stridewalk},
         toast::Toast,
-        trackers::create_trackers,
+        trackers::{TRACKERS_NAME, create_trackers},
         watch::{WATCH_NAME, create_watch},
     },
     state::AppState,
@@ -37,10 +39,10 @@ use crate::{
         OverlayID, OverlaySelector,
         backend::{OverlayEventData, OverlayMeta},
         set::OverlayWindowSet,
-        gaze_frame, yaw_frame,
+        gaze_frame, still_there, yaw_frame,
         magnet::{self, ScreenMagnet},
         window::{
-            OverlayCategory, OverlayWindowData, save_transform, scalar_scale,
+            OverlayCategory, OverlayWindowConfig, OverlayWindowData, save_transform, scalar_scale,
             spawn_transform_from_parent,
         },
     },
@@ -72,6 +74,10 @@ pub struct OverlayWindowManager<T> {
     edit_mode: bool,
     dropped_overlays: VecDeque<OverlayWindowData<T>>,
     initialized: bool,
+    /// The layout on the screen is newer than the one on the disk: when to save it
+    autosave_at: Option<Instant>,
+    /// Overlays she has just hidden: they come back to the same place (this session only)
+    hidden_from: HashMap<Arc<str>, HiddenFrom>,
 }
 
 impl<T> OverlayWindowManager<T>
@@ -92,6 +98,8 @@ where
             edit_mode: false,
             dropped_overlays: VecDeque::with_capacity(8),
             initialized: false,
+            autosave_at: None,
+            hidden_from: HashMap::new(),
         };
 
         if headless {
@@ -103,7 +111,7 @@ where
             match create_screens(app) {
                 Ok((data, backend)) => {
                     app.feats.desktop_backend = backend;
-                    let last_idx = data.screens.len() - 1;
+                    let last_idx = data.screens.len().saturating_sub(1);
                     for (idx, (meta, mut config)) in data.screens.into_iter().enumerate() {
                         config.show_on_spawn = true;
                         me.add(OverlayWindowData::from_config(config), app);
@@ -144,6 +152,17 @@ where
             Err(e) => log::warn!("Could not create the clipboard/symbols panel: {e:?}"),
         }
 
+        if let Some(camera) = crate::overlays::camera::create_camera(app) {
+            me.add(OverlayWindowData::from_config(camera), app);
+        }
+
+        match crate::overlays::room_menu::create_room_menu(app) {
+            Ok(t) => {
+                me.add(OverlayWindowData::from_config(t), app);
+            }
+            Err(e) => log::warn!("Could not create the room menu: {e:?}"),
+        }
+
         let anchor = OverlayWindowData::from_config(create_anchor(app)?);
         me.add(anchor, app);
 
@@ -152,6 +171,9 @@ where
 
         let trackers = OverlayWindowData::from_config(create_trackers(app)?);
         me.add(trackers, app);
+
+        let stridewalk = OverlayWindowData::from_config(create_stridewalk(app)?);
+        me.add(stridewalk, app);
 
         let dash_frontend = OverlayWindowData::from_config(create_dash_frontend(app)?);
         me.add(dash_frontend, app);
@@ -227,6 +249,17 @@ where
 
     #[allow(clippy::too_many_lines)]
     pub fn handle_task(&mut self, app: &mut AppState, task: OverlayTask) -> anyhow::Result<()> {
+        if matches!(
+            task,
+            OverlayTask::ToggleSet(_)
+                | OverlayTask::SwitchSet(_)
+                | OverlayTask::AddSet
+                | OverlayTask::DeleteActiveSet
+                | OverlayTask::ResetOverlay(_)
+                | OverlayTask::ResetLayout
+        ) {
+            self.layout_touched();
+        }
         match task {
             OverlayTask::ShowHide => self.show_hide(app),
             OverlayTask::ToggleSet(set) => {
@@ -264,6 +297,10 @@ where
                 };
 
                 crate::backend::input::pulse_last_hand(app, crate::backend::input::Pulse::Toggle);
+                if id == self.watch_id {
+                    // its place may have changed while it was hidden
+                    crate::overlays::watch::look_changed();
+                }
                 let o = &mut self.overlays[id];
 
                 match mode {
@@ -281,6 +318,13 @@ where
                 if let Some(active_state) = o.config.active_state.take() {
                     log::debug!("{}: toggle off", o.config.name);
 
+                    self.hidden_from.insert(
+                        o.config.name.clone(),
+                        HiddenFrom {
+                            head: app.input_state.hmd,
+                            transform: active_state.transform,
+                        },
+                    );
                     parent_set
                         .hidden_overlays
                         .arc_set(o.config.name.clone(), active_state);
@@ -288,12 +332,21 @@ where
                     let o = &mut self.overlays[id];
                     log::debug!("{}: toggle on", o.config.name);
                     o.config.dirty = true;
+                    // switched off and on again from about the same spot: exactly the same place and size
+                    let same_place = matches!(state.positioning, Positioning::Floating)
+                        && self.hidden_from.remove(&o.config.name).is_some_and(|h| {
+                            h.transform == state.transform
+                                && still_there(&h.head, &app.input_state.hmd, &h.transform)
+                        });
                     o.config.active_state = Some(state);
-                    o.config.reset(app, false);
+                    if !same_place {
+                        o.config.reset(app, false);
+                    }
                 } else {
                     // no saved state
                     o.config.activate(app, true);
                 }
+                self.layout_touched();
                 self.visible_overlays_changed(app)?;
             }
             OverlayTask::ToggleEditMode => {
@@ -511,6 +564,24 @@ where
     }
 }
 
+/// How long after the last change the layout is saved
+const AUTOSAVE_DELAY: Duration = Duration::from_secs(2);
+
+/// Only what she arranged herself is saved: not messages, hints, the walls of the room or open settings
+fn belongs_to_layout(o: &OverlayWindowConfig) -> bool {
+    match o.category {
+        OverlayCategory::Dashboard => false,
+        OverlayCategory::Internal => [WATCH_NAME, TRACKERS_NAME, STRIDEWALK_NAME].contains(&o.name.as_ref()),
+        _ => true,
+    }
+}
+
+/// Where an overlay was, and where she was, at the moment she hid it
+struct HiddenFrom {
+    head: Affine3A,
+    transform: Affine3A,
+}
+
 const SAVED_ATTRIBS: &[BackendAttrib] = &[
     BackendAttrib::Stereo,
     BackendAttrib::StereoFullFrame,
@@ -533,21 +604,38 @@ impl<T> OverlayWindowManager<T> {
         self.global_set.hidden_overlays.arc_rm(name);
     }
 
+    /// Something was moved, shown or hidden: the layout goes to the disk a moment later
+    pub fn layout_touched(&mut self) {
+        if self.initialized {
+            self.autosave_at = Some(Instant::now() + AUTOSAVE_DELAY);
+        }
+    }
+
+    /// Her layout survives a crash or a killed VR session: it does not wait for a clean exit
+    fn autosave(&mut self, app: &mut AppState) {
+        // edit mode wraps the windows and saves when it is left; a window in the hand is not placed yet
+        if self.edit_mode
+            || self.autosave_at.is_none_or(|t| Instant::now() < t)
+            // (a controller that was switched off meanwhile would keep it "in the hand" for ever)
+            || app.input_state.pointers.iter().any(|p| p.tracked && p.is_grabbing())
+        {
+            return;
+        }
+        self.persist_layout(app);
+        if let Err(e) = save_state(&app.session.config) {
+            log::error!("Could not save the layout: {e:?}");
+        }
+    }
+
+    /// Copies the layout into the config. Nothing changes on the screen.
     pub fn persist_layout(&mut self, app: &mut AppState) {
+        self.autosave_at = None;
         app.session.config.spawn_overlays.clear();
         app.session.config.sets.clear();
         app.session.config.sets.reserve(self.sets.len());
         app.session.config.last_set = self.restore_set as _;
 
-        // only safe to save when current_set is None
-        let restore_after = if self.current_set.is_some() {
-            self.switch_to_set(app, None, true);
-            true
-        } else {
-            false
-        };
-
-        for set in &self.sets {
+        for (idx, set) in self.sets.iter().enumerate() {
             let mut overlays: HashMap<_, _> = set
                 .overlays
                 .iter()
@@ -556,6 +644,18 @@ impl<T> OverlayWindowManager<T> {
                     Some((n, v.clone()))
                 })
                 .collect();
+
+            // the set that is on the screen: its overlays are live
+            if self.current_set == Some(idx) {
+                for o in self.overlays.values() {
+                    if let Some(state) = &o.config.active_state
+                        && !o.config.global
+                        && belongs_to_layout(&o.config)
+                    {
+                        overlays.insert(o.config.name.clone(), state.clone());
+                    }
+                }
+            }
 
             // overlays that we haven't seen since startup (e.g. wayvr apps)
             for (k, o) in &set.inactive_overlays {
@@ -594,6 +694,7 @@ impl<T> OverlayWindowManager<T> {
             self.global_set.inactive_overlays.iter().cloned().collect();
         for o in self.overlays.values() {
             if o.config.global
+                && belongs_to_layout(&o.config)
                 && let Some(state) = &o.config.active_state
             {
                 global_overlays.insert(o.config.name.clone(), state.clone());
@@ -625,10 +726,6 @@ impl<T> OverlayWindowManager<T> {
                     .attribs
                     .arc_set(o.config.name.clone(), attrs);
             }
-        }
-
-        if restore_after {
-            self.switch_to_set(app, Some(self.restore_set), true);
         }
     }
 
@@ -695,6 +792,11 @@ impl<T> OverlayWindowManager<T> {
                 inactive_overlays,
                 hidden_overlays,
             });
+        }
+
+        if self.sets.is_empty() {
+            log::warn!("The saved layout has no sets, starting with an empty one");
+            self.sets.push(OverlayWindowSet::default());
         }
 
         // global overlays: prefer `sets` with key GLOBAL_SET, fall back to legacy `global_set`
@@ -825,11 +927,7 @@ impl<T> OverlayWindowManager<T> {
         self.edit_mode = enabled;
 
         if changed && let Some(watch) = self.mut_by_id(self.watch_id) {
-            watch
-                .config
-                .active_state
-                .iter_mut()
-                .for_each(|f| f.grabbable = enabled);
+            // (whether the watch can be grabbed is up to the lock button on it, not to the edit mode)
             watch
                 .config
                 .backend
@@ -926,6 +1024,23 @@ impl<T> OverlayWindowManager<T> {
         }
 
         ret_val
+    }
+
+    /// Really removes an overlay right now (not only hides it): it leaves the manager, its saved state is
+    /// forgotten and the backend destroys its swapchain a few frames later (`pop_dropped`).
+    /// Without a birth-frame check, unlike `OverlayTask::Drop`: for overlays that the caller owns.
+    pub fn remove_now(&mut self, id: OverlayID, app: &mut AppState) {
+        let Some(name) = self.overlays.get(id).map(|o| o.config.name.clone()) else {
+            return;
+        };
+        if let Some(o) = self.overlays.get_mut(id) {
+            o.config.deactivate();
+        }
+        if let Some(o) = self.remove_by_selector(&OverlaySelector::Id(id), app) {
+            self.remove_saved_state(id, &name);
+            log::debug!("Removed overlay {}", o.config.name);
+            self.dropped_overlays.push_back(o);
+        }
     }
 
     pub fn mut_by_id(&mut self, id: OverlayID) -> Option<&mut OverlayWindowData<T>> {
@@ -1254,7 +1369,13 @@ impl<T> OverlayWindowManager<T> {
     /// The tracker panel slides out of the watch where the watch really is (it may be moved or scaled),
     /// not where the default watch would be
     pub fn sync_trackers_to_watch(&mut self) {
-        let (Some(w), Some(t)) = (self.lookup(WATCH_NAME), self.lookup(crate::overlays::trackers::TRACKERS_NAME)) else {
+        // the "Ходьба на місці" panel slides out at the same place
+        self.sync_panel_to_watch(crate::overlays::trackers::TRACKERS_NAME);
+        self.sync_panel_to_watch(crate::overlays::stridewalk::STRIDEWALK_NAME);
+    }
+
+    fn sync_panel_to_watch(&mut self, panel: &str) {
+        let (Some(w), Some(t)) = (self.lookup(WATCH_NAME), self.lookup(panel)) else {
             return;
         };
         // size in meters of an overlay whose longer side is `s` and whose picture is `ext` pixels
@@ -1263,25 +1384,36 @@ impl<T> OverlayWindowManager<T> {
             if x >= y { glam::Vec2::new(s, s * y / x) } else { glam::Vec2::new(s * x / y, s) }
         }
         let Some(wd) = self.overlays.get_mut(w) else { return };
+        let positioning = wd
+            .config
+            .active_state
+            .as_ref()
+            .map_or(wd.config.default_state.positioning, |s| s.positioning);
         let cur = wd
             .config
             .active_state
             .as_ref()
             .and_then(|s| s.saved_transform)
             .unwrap_or(wd.config.default_state.transform);
-        let Some(wext) = wd.config.backend.frame_meta().map(|m| m.extent) else { return };
+        let Some(wmeta) = wd.config.backend.frame_meta() else { return };
         let Some(td) = self.overlays.get_mut(t) else { return };
         let Some(text) = td.config.backend.frame_meta().map(|m| m.extent) else { return };
         let s = crate::windowing::window::scalar_scale(&cur);
-        let ww = world_size(s, wext);
+        // the picture of the watch may be smaller than the overlay and not in its middle (`FixedScale`)
+        let ww = world_size(s * wmeta.transform.matrix3.x_axis.length(), wmeta.extent);
         let pw = world_size(s, text);
-        // right next to the watch's edge on the forearm side, a small gap between, centred
+        // right next to the watch's edge on the forearm side (+z of the hand: left of the watch on the left wrist,
+        // right of it on the right one), a small gap between. Its height does not depend on whether the buttons
+        // of the watch are folded away
         let gap = 0.004;
-        let dx = (ww.x * 0.5 + pw.x * 0.5 + gap) / s;
-        let dy = 0.0; // centred on the watch
-        td.config.default_state.transform = cur * glam::Affine3A::from_translation(glam::Vec3::new(-dx, dy, 0.0));
+        let side = if cur.matrix3.x_axis.z > 0.0 { 1.0 } else { -1.0 };
+        let dx = side * (ww.x * 0.5 + pw.x * 0.5 + gap) / s + wmeta.transform.translation.x;
+        td.config.default_state.transform = cur * glam::Affine3A::from_translation(glam::Vec3::new(dx, 0.0, 0.0));
+        // the panel goes to the other wrist together with the watch
+        td.config.default_state.positioning = positioning;
         if let Some(st) = td.config.active_state.as_mut() {
             st.saved_transform = None;
+            st.positioning = positioning;
         }
     }
 
@@ -1292,7 +1424,64 @@ impl<T> OverlayWindowManager<T> {
         T: Default,
     {
         crate::overlays::room::update(self, app);
+        crate::overlays::camera::update(self, app);
         crate::overlays::watch::apply_look(self, app);
+        self.autosave(app);
+    }
+
+    /// The picture frame between the hands, its hint and the cards with the photos
+    pub fn update_hand_frame(&mut self, app: &mut AppState)
+    where
+        T: Default,
+    {
+        crate::overlays::hand_frame::update(self, app);
+    }
+
+    /// Monitors that appear after start (e.g. the monitor was briefly disconnected
+    /// while WayVR was starting) get their screen too. Checked every 3 s while there is no screen, else every 20 s.
+    pub fn update_new_screens(&mut self, app: &mut AppState)
+    where
+        T: Default,
+    {
+        #[cfg(feature = "wayland")]
+        {
+            use std::sync::Mutex;
+            use std::time::{Duration, Instant};
+            static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+            if !app.feats.desktop_backend.is_wayland() {
+                return;
+            }
+            {
+                let mut last = LAST.lock().unwrap();
+                // no screen at all → look often; otherwise only for an extra monitor
+                let every = if app.screens.is_empty() { 3 } else { 20 };
+                if last.is_some_and(|t| t.elapsed() < Duration::from_secs(every)) {
+                    return;
+                }
+                *last = Some(Instant::now());
+            }
+            let Some(mut wl) = wlx_capture::wayland::WlxClient::new() else {
+                return;
+            };
+            if wl
+                .outputs
+                .values()
+                .all(|o| app.screens.iter().any(|s| s.name == o.name))
+            {
+                return;
+            }
+            match crate::overlays::screen::create_screens_wayland_pub(&mut wl, app) {
+                Ok(data) => {
+                    for (meta, mut config) in data.screens {
+                        log::info!("{}: monitor appeared after start, adding its screen", meta.name);
+                        config.show_on_spawn = true;
+                        self.add(OverlayWindowData::from_config(config), app);
+                        app.screens.push(meta);
+                    }
+                }
+                Err(e) => log::error!("Could not add new screens: {e:?}"),
+            }
+        }
     }
 
     pub fn update_magnets(&mut self, app: &mut AppState) {
@@ -1475,7 +1664,14 @@ impl<T> OverlayWindowManager<T> {
         };
         let mut state = parent_set.hidden_overlays.arc_rm(&name).unwrap_or(default_state);
         set_place(&mut state, app);
-        parent_set.hidden_overlays.arc_set(name, state);
+        parent_set.hidden_overlays.arc_set(name.clone(), state);
+        self.hidden_from.insert(
+            name,
+            HiddenFrom {
+                head: app.input_state.hmd,
+                transform,
+            },
+        );
     }
 
     fn visible_overlays_changed(&mut self, app: &mut AppState) -> anyhow::Result<()> {

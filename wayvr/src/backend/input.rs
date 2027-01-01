@@ -14,7 +14,7 @@ use wlx_common::windowing::{OverlayWindowState, Positioning};
 
 use crate::backend::task::{InputTask, OverlayTask};
 use crate::overlays::anchor::{ANCHOR_NAME, GRAB_HELP_NAME};
-use crate::overlays::watch::WATCH_NAME;
+use crate::overlays::watch::{self, WATCH_NAME};
 use crate::state::{AppSession, AppState};
 use crate::subsystem::hid::WheelDelta;
 use crate::subsystem::input::InputFocus;
@@ -45,8 +45,53 @@ impl HoverResult {
 pub fn device_signature(devices: &[TrackedDevice]) -> Vec<(u8, i32, bool)> {
     devices
         .iter()
-        .map(|d| (d.role as u8, d.soc.map_or(-1, |s| (s * 100.0).round() as i32), d.charging))
+        .map(|d| {
+            (
+                d.role as u8 | (d.set.min(15) << 4),
+                d.soc.map_or(-1, |s| (s * 100.0).round() as i32),
+                d.charging,
+            )
+        })
         .collect()
+}
+
+/// Which controller set («Пара 1», «Пара 2», …) a controller belongs to: set number from 1 and
+/// whether it is that set's left hand. The sets are written by the «Контролери» app to
+/// `~/.config/vr-controllers/sets.conf` (`set|name|on|left serial|right serial`), the same file on both
+/// runtimes.
+pub fn controller_set(serial: &str) -> Option<(u8, bool)> {
+    if serial.is_empty() {
+        return None;
+    }
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    let text = std::fs::read_to_string(dir.join("vr-controllers/sets.conf")).ok()?;
+    let mut n = 0u8;
+    for line in text.lines() {
+        let parts: Vec<&str> = line.trim().split('|').collect();
+        if parts.len() < 5 || parts[0] != "set" {
+            continue;
+        }
+        n = n.saturating_add(1);
+        if parts[3] == serial {
+            return Some((n, true));
+        }
+        if parts[4] == serial {
+            return Some((n, false));
+        }
+    }
+    None
+}
+
+/// What to show for a controller that is not the active left/right hand (a second pair): the icon
+/// of the hand its set gives it, and its set number. A device in no set stays a plain tracker.
+pub fn extra_device_role(serial: Option<&str>) -> (TrackedDeviceRole, u8) {
+    match serial.and_then(controller_set) {
+        Some((n, true)) => (TrackedDeviceRole::LeftHand, n),
+        Some((n, false)) => (TrackedDeviceRole::RightHand, n),
+        None => (TrackedDeviceRole::Tracker, 0),
+    }
 }
 
 /// Logs every change of the batteries (what the panel will show)
@@ -61,6 +106,8 @@ pub struct TrackedDevice {
     pub soc: Option<f32>,
     pub charging: bool,
     pub role: TrackedDeviceRole,
+    /// controller set number (1, 2, …), 0 = not in a set
+    pub set: u8,
 }
 
 #[repr(u8)]
@@ -85,6 +132,8 @@ pub enum FocusPickState {
 pub struct InputState {
     pub hmd: Affine3A,
     pub ipd: f32,
+    /// both eyes in this frame, left first (`None` until the runtime has told them)
+    pub eyes: Option<[wlx_common::hand_frame::Eye; 2]>,
     pub pointers: [Pointer; 2],
     pub devices: Vec<TrackedDevice>,
     pub handsfree_state: PointerState,
@@ -104,6 +153,7 @@ impl InputState {
         Self {
             hmd: Affine3A::IDENTITY,
             ipd: 0.0,
+            eyes: None,
             pointers: [Pointer::new(0), Pointer::new(1)],
             devices: Vec::new(),
             processes: Vec::new(),
@@ -371,6 +421,8 @@ pub struct Pointer {
     pub pending_haptics: Option<Haptics>,
     pub(super) interaction: InteractionState,
     pub tracked: bool,
+    /// the position is really measured now, not guessed from the motion sensors
+    pub pos_seen: bool,
     pub handsfree: bool,
 }
 
@@ -388,6 +440,7 @@ impl Pointer {
             pending_haptics: None,
             interaction: InteractionState::default(),
             tracked: false,
+            pos_seen: false,
             handsfree: false,
         }
     }
@@ -398,6 +451,21 @@ impl Pointer {
             1 => Some(LeftRight::Right),
             _ => None,
         }
+    }
+
+    /// The laser is on an overlay
+    pub const fn is_hovering(&self) -> bool {
+        self.interaction.hovered_id.is_some()
+    }
+
+    /// Is this hand carrying an overlay
+    pub const fn is_grabbing(&self) -> bool {
+        self.interaction.grabbed.is_some()
+    }
+
+    /// A press on a window is not over yet
+    pub const fn is_pressing(&self) -> bool {
+        self.interaction.clicked_id.is_some()
     }
 }
 
@@ -630,14 +698,39 @@ where
             log::warn!("Grabbed overlay {:?} does not exist", grab_data.grabbed_id);
             pointer.interaction.grabbed = None;
         }
+        if !app.input_state.pointers[idx].is_grabbing() {
+            overlays.layout_touched();
+        }
         return (None, pending_haptics);
     }
 
     let hovered_id = pointer.interaction.hovered_id.take();
+
+    // the hands hold a picture frame: the lasers point at each other, and the grips and triggers are
+    // for the frame, so no window may be grabbed or pressed with them
+    if crate::overlays::hand_frame::owns_hands() {
+        handle_no_hit(idx, hovered_id, overlays, app);
+        return (None, pending_haptics);
+    }
+
     let (Some((mut hit, raw_hit)), haptics) = get_nearest_hit(idx, overlays, app) else {
         handle_no_hit(idx, hovered_id, overlays, app);
         return (None, pending_haptics); // no hit
     };
+
+    // while a room drawing tool runs the trigger / grip belong to it: overlays other than the dashboard
+    // and the watch (the way out of the mode) get no hover, click or grab
+    if crate::overlays::room::is_drawing()
+        && overlays
+            .mut_by_id(hit.overlay)
+            .is_some_and(|o| {
+                let n = o.config.name.as_ref();
+                o.config.category != OverlayCategory::Dashboard && n != WATCH_NAME && n != crate::overlays::room_menu::ROOM_MENU_NAME
+            })
+    {
+        handle_no_hit(idx, hovered_id, overlays, app);
+        return (None, pending_haptics);
+    }
 
     // focus change
     if let Some(hovered_id) = hovered_id
@@ -696,7 +789,15 @@ where
     let hovered_state = hovered.config.active_state.as_mut().unwrap();
 
     let grab_float = pointer.now.grab_float;
-    let grab_start = pointer.now.grab && !pointer.before.grab;
+    // the hand that wears the watch cannot take it (a squeeze in a game would, with a watch in front of the
+    // controller). In edit mode it can: let go, it goes to the other hand
+    let own_watch = !edit_mode
+        && &*hovered.config.name == WATCH_NAME
+        && matches!(hovered_state.positioning, Positioning::FollowHand { hand, .. } if Some(hand) == pointer.hand());
+    let grab_start = pointer.now.grab
+        && !pointer.before.grab
+        && !own_watch
+        && !crate::overlays::hand_frame::keeps_grips();
 
     // grab
     if grab_start && hovered_state.grabbable {
@@ -800,6 +901,14 @@ fn handle_no_hit<O>(
 pub fn wants_block_game_input(app: &AppState, idx: usize) -> bool {
     let cfg = &app.session.config;
     let p = &app.input_state.pointers[idx];
+    // a room drawing tool is using the buttons: the game must not get them as well
+    if cfg.block_game_input && crate::overlays::room::is_drawing() && (p.now.click || p.now.grab) {
+        return true;
+    }
+    // the picture frame uses both hands
+    if cfg.block_game_input && crate::overlays::hand_frame::blocks_game() {
+        return true;
+    }
     if !cfg.block_game_input || !p.interaction.should_block_input {
         return false;
     }
@@ -833,7 +942,7 @@ fn handle_scroll<O>(hit: &PointerHit, hovered: &mut OverlayWindowData<O>, app: &
     let scroll_y = pointer.now.scroll_y
         * scroll_factor
         * config.scroll_speed
-        * if config.invert_scroll_direction_x {
+        * if config.invert_scroll_direction_y {
             -1.0
         } else {
             1.0
@@ -896,7 +1005,10 @@ where
         let Some(overlay_state) = overlay.config.active_state.as_ref() else {
             continue;
         };
-        if !overlay_state.interactable && !edit_mode {
+        // An invisible overlay (a watch turned away from the eyes) must not catch the laser. In edit mode
+        // a window that was made see-through can still be reached, to undo it.
+        let invisible = overlay_state.alpha <= 0.05 && (!edit_mode || overlay_state.angle_fade);
+        if invisible || (!overlay_state.interactable && !edit_mode) {
             continue;
         }
 
@@ -1204,6 +1316,9 @@ where
             overlay.config.pause_movement = false;
             if let Some(overlay_state) = overlay.config.active_state.as_mut() {
                 window::save_transform(overlay_state, app);
+            }
+            if &*overlay.config.name == WATCH_NAME {
+                watch::hung_by_hand(&mut overlay.config, app);
             }
         }
 

@@ -1009,8 +1009,10 @@ impl KeyboardState {
 }
 
 fn play_key_click(app: &mut AppState) {
-    app.audio_sample_player
-        .play_sample(&mut app.audio_system, "key_click");
+    if app.session.config.keyboard_sound_enabled {
+        app.audio_sample_player
+            .play_sample(&mut app.audio_system, "key_click");
+    }
 }
 
 struct ChildWidget {
@@ -1256,7 +1258,7 @@ fn compose_key(app: &mut AppState, key: &KeyState, kb: &mut KeyboardState, vk: V
 /// Speech arrived from Whisper
 fn voice_stop(app: &mut AppState, kb: &mut KeyboardState) {
     app.audio_sample_player
-        .play_sample(&mut app.audio_system, "wvr_input_capture_ungrabbed");
+        .play_sample(&mut app.audio_system, "input_ungrab");
     if let Some(w) = app.whisper_sst.as_mut() {
         let _ = w.ptt_end();
     }
@@ -1424,7 +1426,7 @@ fn handle_press(
                             Ok(_progress) => {
                                 log::info!("Voice: recording started (language {lang})");
                                 keyboard.voice = VoiceState::Recording;
-                                app.audio_sample_player.play_sample(&mut app.audio_system, "wvr_input_capture_grabbed");
+                                app.audio_sample_player.play_sample(&mut app.audio_system, "input_grab");
                                 keyboard.voice_since = Some(std::time::Instant::now());
                                 keyboard.voice_pressed = Some(std::time::Instant::now());
                                 keyboard.voice_heard = false;

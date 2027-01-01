@@ -29,15 +29,50 @@ use super::capture::{ScreenPipeline, WlxCaptureIn, WlxCaptureOut, receive_callba
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 static NEXT_MOVE: AtomicU64 = AtomicU64::new(0);
 
+fn now_millis() -> u64 {
+    START.elapsed().as_millis() as u64
+}
+
 fn can_move() -> bool {
-    START.elapsed().as_millis() as u64 > NEXT_MOVE.load(std::sync::atomic::Ordering::Relaxed)
+    now_millis() > NEXT_MOVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn set_next_move(millis_from_now: u64) {
     NEXT_MOVE.store(
-        START.elapsed().as_millis() as u64 + millis_from_now,
+        now_millis() + millis_from_now,
         std::sync::atomic::Ordering::Relaxed,
     );
+}
+
+/// Where the last press went and how long the click freeze keeps the mouse there
+struct LastClick {
+    pos: Vec2,
+    freeze_until: u64,
+}
+
+static LAST_CLICK: std::sync::Mutex<Option<LastClick>> = std::sync::Mutex::new(None);
+
+/// How far a shaky hand may be off on the second press of a double click (part of the width)
+const DOUBLE_CLICK_SLOP: f32 = 0.03;
+
+/// The spot a press goes to: a quick second press next to the first one stays on it, otherwise the
+/// desktop would not see a double click. Anything else is clicked exactly where it was aimed.
+fn click_spot(
+    last: &mut Option<LastClick>,
+    now: u64,
+    freeze_millis: u64,
+    aimed: Vec2,
+    slop: f32,
+) -> Vec2 {
+    let pos = match last {
+        Some(l) if now <= l.freeze_until && l.pos.distance(aimed) <= slop => l.pos,
+        _ => aimed,
+    };
+    *last = Some(LastClick {
+        pos,
+        freeze_until: now + freeze_millis,
+    });
+    pos
 }
 
 pub(super) enum CaptureType {
@@ -45,6 +80,9 @@ pub(super) enum CaptureType {
     ScreenCopy,
     Xshm,
 }
+
+/// Mouse button each pointer holds down on a monitor right now
+static HELD_BTN: std::sync::Mutex<[Option<u16>; 4]> = std::sync::Mutex::new([None; 4]);
 
 pub struct ScreenBackend {
     name: Arc<str>,
@@ -335,6 +373,27 @@ impl OverlayBackend for ScreenBackend {
             };
         }
 
+        // The button that goes up must be the one that went down: the pointer mode
+        // (left / right / middle) can change between press and release, and a release
+        // sent for another button left e.g. the middle button held in the system, so
+        // nothing on the monitor could be clicked any more.
+        {
+            let mut held = HELD_BTN.lock().unwrap();
+            let slot = hit.pointer.min(held.len() - 1);
+            if pressed {
+                if let Some(old) = held[slot].take() {
+                    log::info!("click: releasing still-held btn={old:#x} before a new press");
+                    app.hid_provider.inner.send_button(old, false);
+                }
+                held[slot] = Some(btn);
+            } else if let Some(down_btn) = held[slot].take() {
+                if down_btn != btn {
+                    log::info!("click: up for btn={btn:#x} -> releasing pressed btn={down_btn:#x}");
+                }
+                btn = down_btn;
+            }
+        }
+
         if pressed {
             set_next_move(app.session.config.click_freeze_time_ms as _);
         }
@@ -350,9 +409,16 @@ impl OverlayBackend for ScreenBackend {
         );
         if pressed {
             // move to the exact click spot first, even during the post-click move freeze
+            let spot = click_spot(
+                &mut LAST_CLICK.lock().unwrap(),
+                now_millis(),
+                app.session.config.click_freeze_time_ms.max(0) as _,
+                pos,
+                self.logical_size.x * DOUBLE_CLICK_SLOP,
+            );
             app.hid_provider
                 .inner
-                .mouse_move(DVec2::new(pos.x as _, pos.y as _));
+                .mouse_move(DVec2::new(spot.x as _, spot.y as _));
         }
         app.hid_provider.inner.send_button(btn, pressed);
     }
@@ -431,5 +497,51 @@ const fn mouse_transform_to_transform(mouse_transform: MouseTransform) -> Transf
         MouseTransform::Flipped90 => Transform::Flipped90,
         MouseTransform::Flipped180 => Transform::Flipped180,
         MouseTransform::Flipped270 => Transform::Flipped270,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FREEZE: u64 = 300;
+    const SLOP: f32 = 80.0;
+
+    fn click(last: &mut Option<LastClick>, now: u64, x: f32, y: f32) -> (f32, f32) {
+        click_spot(last, now, FREEZE, vec2(x, y), SLOP).into()
+    }
+
+    #[test]
+    fn shaky_double_click_stays_on_the_first_spot() {
+        let mut last = None;
+        assert_eq!(click(&mut last, 1000, 500.0, 500.0), (500.0, 500.0));
+        assert_eq!(click(&mut last, 1200, 530.0, 480.0), (500.0, 500.0));
+        // the third press of a triple click: the freeze runs on from the second one
+        assert_eq!(click(&mut last, 1450, 470.0, 520.0), (500.0, 500.0));
+    }
+
+    #[test]
+    fn single_clicks_go_where_they_are_aimed() {
+        let mut last = None;
+        click(&mut last, 1000, 500.0, 500.0);
+        assert_eq!(click(&mut last, 1301, 510.0, 500.0), (510.0, 500.0));
+    }
+
+    #[test]
+    fn quick_click_elsewhere_is_not_pulled_back() {
+        let mut last = None;
+        click(&mut last, 1000, 500.0, 500.0);
+        assert_eq!(click(&mut last, 1100, 900.0, 500.0), (900.0, 500.0));
+        // and becomes the spot for its own double click
+        assert_eq!(click(&mut last, 1200, 905.0, 505.0), (900.0, 500.0));
+    }
+
+    #[test]
+    fn hand_moving_on_while_clicking_is_followed() {
+        let mut last = None;
+        let spots: Vec<_> = (0..5)
+            .map(|i| click(&mut last, 1000 + i * 100, i as f32 * 30.0, 0.0).0)
+            .collect();
+        assert_eq!(spots, [0.0, 0.0, 0.0, 90.0, 90.0]);
     }
 }

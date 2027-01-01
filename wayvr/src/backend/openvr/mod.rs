@@ -6,14 +6,20 @@ use std::{
 };
 
 use anyhow::{Result, anyhow};
+use glam::Affine3A;
 use ovr_overlay::{
     TrackedDeviceIndex,
-    sys::{ETrackedDeviceProperty, EVRApplicationType, EVREventType},
+    sys::{ETrackedDeviceProperty, ETrackingUniverseOrigin, EVRApplicationType, EVREventType, EVREye},
+    system::SystemManager,
 };
 use smallvec::smallvec;
 use vulkano::{Handle, VulkanObject, device::physical::PhysicalDevice};
 use wgui::i18n::Translation;
-use wlx_common::{dash_interface::InterfaceFeats, overlays::ToastTopic};
+use wlx_common::{
+    dash_interface::InterfaceFeats,
+    hand_frame::{Eye, Fov},
+    overlays::ToastTopic,
+};
 
 use crate::{
     Args, FRAME_COUNTER, RUNNING, XrBackend,
@@ -22,7 +28,7 @@ use crate::{
         input::interact,
         openvr::{
             frame_stats::FrameStatsSampler,
-            helpers::adjust_gain,
+            helpers::{Affine3AConvert, adjust_gain},
             input::{OpenVrInputSource, set_action_manifest},
             lines::LinePool,
             manifest::{install_manifest, uninstall_manifest},
@@ -32,7 +38,7 @@ use crate::{
     },
     config::{save_settings, save_state},
     graphics::{GpuFutures, init_openvr_graphics},
-    overlays::toast::Toast,
+    overlays::{hand_frame, toast::Toast},
     state::AppState,
     windowing::{
         backend::{RenderResources, RenderTarget, ShouldRender},
@@ -146,6 +152,9 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
     let mut next_device_update = Instant::now();
     let mut hmd_placed = false;
+    // the floor (standing zone) in the raw space, asked again twice a second
+    let mut room_floor: Option<Affine3A> = None;
+    let mut room_space_next = Instant::now();
     let mut hmd_steady = 0u32;
     let mut hmd_last: Option<glam::Vec3A> = None;
     let mut frame_stats = FrameStatsSampler::new();
@@ -153,6 +162,8 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
     let mut lines = LinePool::new(app.gfx.clone())?;
     let pointer_lines = [lines.allocate(), lines.allocate()];
+    // the four sides of the picture frame between the hands
+    let frame_lines: [usize; 4] = std::array::from_fn(|_| lines.allocate());
     let mut current_lines = Vec::with_capacity(2);
     let mut last_frame_time = Instant::now();
 
@@ -248,6 +259,11 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                     OpenVrTask::ColorGain(channel, value) => {
                         let _ = adjust_gain(&mut settings_mgr, channel, value);
                     }
+                    OpenVrTask::Screenshot(files) => {
+                        if let Err(e) = take_screenshot(&context, &files) {
+                            hand_frame::picture_refused(&format!("{e:?}"));
+                        }
+                    }
                 },
                 #[cfg(feature = "openxr")]
                 TaskType::OpenXR(_) => {}
@@ -269,6 +285,32 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
             &mut app,
         );
         app.input_state.post_update(&app.session);
+        // where the zone stands in the raw space (for «Кімната»): the headset seen from both
+        if room_space_next <= Instant::now() {
+            room_space_next = Instant::now() + Duration::from_millis(500);
+            use ETrackingUniverseOrigin::{TrackingUniverseRawAndUncalibrated as Raw, TrackingUniverseStanding as Standing};
+            let pose = |s: &mut SystemManager, u| {
+                let d = s.get_device_to_absolute_tracking_pose(u, 0.0);
+                d[0].bPoseIsValid.then(|| d[0].mDeviceToAbsoluteTracking.to_affine())
+            };
+            if let (Some(raw), Some(standing)) = (pose(&mut system_mgr, Raw), pose(&mut system_mgr, Standing)) {
+                let floor = raw * standing.inverse();
+                // the headset moves a hair between the two questions: that is not a move of the zone
+                if room_floor.is_none_or(|f| !f.abs_diff_eq(floor, 0.004)) {
+                    room_floor = Some(floor);
+                }
+            }
+        }
+        if let Some(floor) = room_floor {
+            match universe {
+                ETrackingUniverseOrigin::TrackingUniverseStanding => wlx_common::room::set_space("steamvr", &floor, &floor),
+                ETrackingUniverseOrigin::TrackingUniverseRawAndUncalibrated => {
+                    wlx_common::room::set_space("steamvr", &Affine3A::IDENTITY, &floor);
+                }
+                _ => {}
+            }
+        }
+        app.input_state.eyes = Some(eyes(&mut system_mgr, app.input_state.hmd));
 
         // same as under Monado: the first placement waits until the head pose is real and steady
         // (about half a second), then everything is placed around the real head
@@ -308,6 +350,8 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
 
         overlays.update_magnets(&mut app);
         overlays.update_room(&mut app);
+        overlays.update_new_screens(&mut app);
+        overlays.update_hand_frame(&mut app);
         overlays.sync_trackers_to_watch();
         overlays.values_mut().for_each(|o| o.config.tick(&mut app));
 
@@ -329,6 +373,12 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
                 line.mode as usize + 1,
                 &app.input_state.hmd,
             );
+        }
+        if let Some(frame) = hand_frame::outline() {
+            for (i, line) in frame_lines.iter().enumerate() {
+                let (a, b) = (frame.corners[i], frame.corners[(i + 1) % 4]);
+                lines.draw_between(*line, a, b, frame.color, &app.input_state.hmd);
+            }
         }
 
         app.hid_provider.inner.commit();
@@ -394,4 +444,33 @@ pub fn openvr_run(args: &Args, params: RunParams) -> Result<(), BackendError> {
     unsafe { context.shutdown() };
 
     Ok(())
+}
+
+/// Both eyes of the headset (left first) for the head pose of this frame
+fn eyes(system_mgr: &mut SystemManager, hmd: Affine3A) -> [Eye; 2] {
+    [EVREye::Eye_Left, EVREye::Eye_Right].map(|eye| {
+        // (OpenVR calls the upper edge "bottom")
+        let [left, right, down, up] = system_mgr.get_projection_raw(eye.clone());
+        Eye {
+            pose: hmd * system_mgr.get_eye_to_head_transform(eye).to_affine(),
+            fov: Fov {
+                left,
+                right,
+                up,
+                down,
+            },
+        }
+    })
+}
+
+/// SteamVR writes the pictures a moment later; the thread of the hand frame waits for them
+fn take_screenshot(context: &ovr_overlay::Context, files: &[std::path::PathBuf; 2]) -> anyhow::Result<()> {
+    let [preview, stereo] = files
+        .each_ref()
+        .map(|f| std::ffi::CString::new(f.as_os_str().as_encoded_bytes()));
+    context
+        .screenshots_mngr()
+        .ok_or_else(|| anyhow!("this SteamVR takes no screenshots"))?
+        .take_stereo_screenshot(&preview?, &stereo?)
+        .map_err(|e| anyhow!("{e}"))
 }

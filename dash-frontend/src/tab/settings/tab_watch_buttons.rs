@@ -13,7 +13,7 @@ use wlx_common::{
 	config::GeneralConfig,
 	config_io,
 	dash_interface::ConfigChangeKind,
-	watch_buttons::{GRID_COLUMNS, builtin_look, grid, is_shown, move_to_cell, plugins_dir},
+	watch_buttons::{GRID_COLUMNS, builtin_look, grid, is_shown, keep_cells, move_to_cell, plugins_dir},
 };
 
 use crate::{
@@ -192,6 +192,7 @@ impl State {
 					}
 				},
 				Task::Toggle(id) => {
+					keep_cells(config);
 					let shown = is_shown(config, &id);
 					config.watch_buttons_hidden.retain(|h| **h != *id);
 					if shown {

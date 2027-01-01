@@ -88,6 +88,8 @@
 				"SPACE_DRAG": "プレイスペースのドラッグ",
 				"SPACE_ROTATE": "プレイスペース回転",
 				"SPACE_RESET": "プレイスペースのリセット",
+				"SNAP_TURN_LEFT": "スナップターン（左）",
+				"SNAP_TURN_RIGHT": "スナップターン（右）",
 				"CLICK_MODIFIER_RIGHT": "右クリック修飾キー",
 				"CLICK_MODIFIER_MIDDLE": "中クリック修飾キー",
 				"MOVE_MOUSE": "マウス移動 (デフォルトでオフ)",
@@ -311,6 +313,14 @@
 	"DOWNLOADING_FILE": "ファイルをダウンロード中...",
 	"FAILED_TO_LAUNCH_APPLICATION": "アプリケーションの起動に失敗しました:",
 	"GAME_LAUNCHED": "ゲームを起動しました",
+	"GAME_LAUNCHER": {
+		"ASK": "毎回Steamで確認する",
+		"HOW_TO_START": "このゲームの起動方法（記憶されます）",
+		"IN_VR": "VRで起動",
+		"IN_VR_OPENXR": "VRで起動 (OpenXR)",
+		"NORMAL": "通常",
+		"ON_DESKTOP": "デスクトップで起動（VRなし）"
+	},
 	"GAME_LIST": {
 		"NO_GAMES_FOUND": "ゲームが見つかりません",
 		"RUNNING_GAMES_LIST": "実行中のゲーム一覧"

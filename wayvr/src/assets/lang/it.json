@@ -50,7 +50,9 @@
 		"POS_STATIC": "Statico: non fa parte di alcun set, nessun ricentramento.",
 		"POSITIONING": "Posizionamento",
 		"RESIZE_PRESS_AND_DRAG": "Ridimensiona (premi e trascina)",
-		"RESIZE_CORNER": "Trascina per ridimensionare"
+		"RESIZE_CORNER": "Trascina per ridimensionare",
+		"ALIGN_TO_HMD_HELP": "Quando la finestra appare, si gira verso di te",
+		"BLOCK_INPUT_HELP": "Mentre punti questa finestra, i comandi non arrivano al gioco"
 	},
 	"DEFINITIONS": {
 		"ANCHORED": "Ancorato",
@@ -177,5 +179,34 @@
 		"SELECT_SCREEN_CAST_FOR": "Seleziona la trasmissione schermo per il display {DISPLAY}",
 		"CANNOT_CAPTURE_KBD_MOUSE": "Impossibile inizializzare la cattura di tastiera/mouse!\nControlla che il tuo utente sia nel gruppo 'input'.",
 		"WE_ARE_GRABBING": "WayVR sta controllando tastiera e mouse!\nPremi Super+Z per rilasciare il controllo."
+	},
+	"HAND_FRAME": {
+		"TITLE": "Cornice con le mani",
+		"FOLDER": "Cornice con le mani",
+		"HOW": "Stringi entrambe le impugnature e forma una cornice con le mani. Grilletto destro: scatta",
+		"PHOTO": "Foto",
+		"TRANSLATE": "Traduzione",
+		"CODE": "Codice QR",
+		"HINT_SHOOT": "Grilletto destro: scatta",
+		"HINT_MODE": "Grilletto sinistro: altra modalità",
+		"HINT_SIZE": "Stick destro: dimensione della cornice",
+		"COPY": "Copia",
+		"COPIED": "Copiato ✓",
+		"DO_TRANSLATE": "Traduci",
+		"OPEN": "Apri",
+		"TRASH": "Nel cestino",
+		"CLOSE": "Chiudi",
+		"CLOSE_HINT": "Tieni premuto: chiudi tutte le schede",
+		"WAIT": "Leggo e traduco il testo…",
+		"NO_CODE": "Qui non si vede nessun codice QR. Prova più da vicino o più dritto",
+		"NO_TRANSLATION": "Traduzione non riuscita. Forse l'assistente sta dormendo",
+		"OPENED": "Aperto sul monitor",
+		"NO_PICTURE": "Impossibile scattare la foto",
+		"NOT_SUPPORTED": "Qui non si possono scattare foto: nessuna connessione a Monado o SteamVR",
+		"OUT_OF_VIEW": "La cornice è fuori dalla vista. Tieni le mani davanti agli occhi",
+		"NOT_SAVED": "Impossibile salvare la foto",
+		"NOT_COPIED": "Impossibile copiare",
+		"NOT_TRASHED": "Impossibile spostare la foto nel cestino",
+		"NOT_OPENED": "Impossibile aprire il link"
 	}
 }

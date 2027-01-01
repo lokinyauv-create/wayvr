@@ -71,6 +71,8 @@ EDIT_MODE.POS_STATIC,"Static: Not part of any set, no recenter.","Tooltip for a 
 EDIT_MODE.POSITIONING,Positioning,Title for positioning modes for the window
 EDIT_MODE.RESIZE_PRESS_AND_DRAG,Resize (press & drag),Tooltip on the resize button; resize overlay by pressing and dragging
 EDIT_MODE.RESIZE_CORNER,Drag to resize,Tooltip when user is hovering the resize grip of a window
+EDIT_MODE.ALIGN_TO_HMD_HELP,When the window appears it turns to face you,Tooltip of EDIT_MODE.ALIGN_TO_HMD
+EDIT_MODE.BLOCK_INPUT_HELP,"While pointing at this window, presses don't reach the game",Tooltip of EDIT_MODE.BLOCK_INPUT
 EDIT_MODE.STEREO_3D_MODE.ADJUST_MOUSE,Adjust mouse,Checkbox to adjust mouse movement for 3D mode
 EDIT_MODE.STEREO_3D_MODE.FULL_FRAME,Full 3D,Checkbox to use full 3D frame
 EDIT_MODE.STEREO_3D_MODE.FULL_FRAME_BAT,Full-BAT,Checkbox to use full frame BAT (bottom-left / top-right) 3D format
@@ -103,7 +105,7 @@ GRAB.GRABBING_ANCHORED_EDIT,This overlay will stay anchored to the center marker
 GRAB.GRABBING_FLOATING,"This overlay is Floating and will stay in place, unless recentered.",Help text to explain the movement behavior of this window. “Floating” was previously translated as “${DEFINITIONS.FLOATING}”
 GRAB.GRABBING_FOLLOW,This overlay will follow the device it is attached to.,Help text to explain the movement behavior of this window.
 GRAB.GRABBING_STATIC,"This overlay is Static and will stay in place, ignoring recenter.",Help text to explain the movement behavior of this window. “Static” was previously translated as “${DEFINITIONS.STATIC}”
-GRAB.GRABBING_WATCH,"To swap hands, move the watch in front and grab it with the other hand.",Help text to explain the user how to switch which hand the watch is on. “Watch” was previously translated as “${DEFINITIONS.WATCH}”
+GRAB.GRABBING_WATCH,"The watch stays where you let go of it; its lock button keeps it there. To swap hands, move the watch in front and grab it with the other hand.",Help text to explain the user how to switch which hand the watch is on. “Watch” was previously translated as “${DEFINITIONS.WATCH}”
 GRAB.UNRESTRICTED_MOVEMENT,Unrestricted movement,"Option that allows the user to move and rotate this window freely, in a raw manner, without assistance such as angle snapping."
 SCREENCAST.PENDING,Please wait...,Title saying that the operation is not yet completed.
 SCREENCAST.QUEUED,Waiting for a different overlay's screen cast pop-up to be approved.,Instructions asking the user to pay attention to a different screen cast pop-up. “Overlay” was previously translated as “${DEFINITIONS.OVERLAY}”
@@ -155,3 +157,30 @@ NOTIFICATION.CANNOT_CAPTURE_KBD_MOUSE,"Could not initialize keyboard/mouse captu
 Check that your user is in the 'input' group.",A system notification which shows up in case if we can't control the computer via keyboard or mouse. Leave `input` key as-is - it's a linux group name.
 NOTIFICATION.WE_ARE_GRABBING,"WayVR has your keyboard and mouse!
 Press Super+Z to release.",A system notification which shows up in case if WayVR starts capturing physical keyboard and mouse events. The user consciously chose this option - it's just a message for him how to exit the mode later. Emphasis on user discretion
+HAND_FRAME.TITLE,Hand frame,Name of the feature: the user makes a picture frame with both hands in VR and the area inside becomes a photo.
+HAND_FRAME.FOLDER,Hand frame,Name of the folder in the user's pictures folder where the photos are saved. No slashes.
+HAND_FRAME.HOW,Hold both grips and make a picture frame with your hands. Right trigger: take it,
+HAND_FRAME.PHOTO,Photo,
+HAND_FRAME.TRANSLATE,Translation,
+HAND_FRAME.CODE,QR code,
+HAND_FRAME.HINT_SHOOT,Right trigger: take it,Keep it short: a line of a small hint window.
+HAND_FRAME.HINT_MODE,Left trigger: another mode,Keep it short: a line of a small hint window.
+HAND_FRAME.HINT_SIZE,Right stick: size of the frame,Keep it short: a line of a small hint window.
+HAND_FRAME.COPY,Copy,Button
+HAND_FRAME.COPIED,Copied ✓,Shown on the copy button after it was pressed
+HAND_FRAME.DO_TRANSLATE,Translate,Button
+HAND_FRAME.OPEN,Open,Button: opens a web link found in a QR code
+HAND_FRAME.TRASH,To trash,Button
+HAND_FRAME.CLOSE,Close,Button
+HAND_FRAME.CLOSE_HINT,Hold: close all cards,Tooltip of the close button
+HAND_FRAME.WAIT,Reading and translating the text…,
+HAND_FRAME.NO_CODE,No QR code seen here. Try closer or straighter,
+HAND_FRAME.NO_TRANSLATION,Could not translate. The helper may be asleep,
+HAND_FRAME.OPENED,Opened on the monitor,
+HAND_FRAME.NO_PICTURE,Could not take the picture,
+HAND_FRAME.NOT_SUPPORTED,No pictures here: no connection to Monado or SteamVR,
+HAND_FRAME.OUT_OF_VIEW,The frame is out of view. Hold your hands in front of your eyes,
+HAND_FRAME.NOT_SAVED,Could not save the photo,
+HAND_FRAME.NOT_COPIED,Could not copy,
+HAND_FRAME.NOT_TRASHED,Could not move the photo to the trash,
+HAND_FRAME.NOT_OPENED,Could not open the link,

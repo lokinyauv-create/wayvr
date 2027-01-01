@@ -1,4 +1,15 @@
 <layout version="2">
+  <template name="LaunchOptions">
+    <label translation="GAME_LAUNCHER.HOW_TO_START" weight="bold" size="17" />
+    <div id="launch_options_row" flex_direction="row" flex_wrap="wrap" gap="8" />
+  </template>
+
+  <template name="ChoiceButton">
+    <Button id="${id}" height="40" padding="10" round="10" border="3" color="${color}" border_color="${border}">
+      <label text="${text}" size="16" weight="bold" color="${text_color}" />
+    </Button>
+  </template>
+
   <elements>
     <div flex_direction="row" gap="16" align_items="center">
       <div id="cover_art_parent" />
@@ -9,9 +20,10 @@
           <label weight="bold" id="label_author" text="Unknown" />
         </div>
         <label id="label_description" wrap="1" text="No description available" />
+        <div id="launch_options" flex_direction="column" gap="8" />
         <Button id="btn_launch" align_self="baseline" color="primary" border_color="primary(rgb-mult-0.5)" padding_top="4" padding_bottom="4" round="8" padding_right="12" min_width="200" min_height="40">
           <sprite src_builtin="@/dashboard/play.svg" width="32" height="32" />
-          <label text="Launch" weight="bold" size="17" />
+          <label translation="APP_LAUNCHER.LAUNCH" weight="bold" size="17" />
         </Button>
       </div>
     </div>

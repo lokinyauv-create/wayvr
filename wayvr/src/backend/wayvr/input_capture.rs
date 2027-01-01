@@ -641,6 +641,11 @@ fn process_libinput_event(par: ProcessLibinputEventParams) -> ProcessResult {
                 {
                     return ProcessResult::ReceiverGone;
                 }
+
+                // Super was already released for the apps when aiming began
+                if matches!(combo, KeyCombo::SwitchApp) && !combo_pressed {
+                    return ProcessResult::Continue;
+                }
             }
 
             if par

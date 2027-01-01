@@ -36,6 +36,11 @@
     </Button>
   </template>
 
+  <!-- a small button of «Кімната» that moves / turns the imported set -->
+  <template name="RoomNudgeButton">
+    <Button id="${id}" height="32" padding="6" tooltip_str="${tooltip}"><label text="${text}" weight="bold" /></Button>
+  </template>
+
   <!-- one thing of «Кімната»: icon, name, on/off, redraw, delete + brightness and distance -->
   <template name="RoomRow">
     <rectangle id="${id}" flex_direction="column" gap="6" padding="8" round="10" border="2" border_color="${border}" color="background_variant" width="100%">
@@ -46,6 +51,8 @@
         <EditBox id="${id}_name" text="${name}" width="220" />
         <CheckBox id="${id}_on" text="Показувати" checked="${checked}" />
         <Button id="${id}_redraw" height="36" padding="6" tooltip_str="Намалювати заново"><label text="Перемалювати" weight="bold" /></Button>
+        <Button id="${id}_edit" height="36" padding="6" tooltip_str="Тягнути грані ручками контролером"><label text="Змінити" weight="bold" /></Button>
+        <Button id="${id}_anchor" height="36" padding="6" tooltip_str="Від якої точки предмета тягнути при «Перемалювати»: низ, центр або верх"><label text="${anchor}" weight="bold" /></Button>
         <Button id="${id}_del" width="40" height="40" padding="6" color="danger" tooltip_str="Видалити">
           <sprite src_builtin="@/dashboard/close.svg" width="24" height="24" />
         </Button>
@@ -56,7 +63,66 @@
         <Slider id="${id}_dist" width="180" height="24" min_value="0.2" max_value="2" step="0.05" value="${distance}" />
         <label text="Відстань, м" weight="bold" />
       </div>
+      <div gap="8" align_items="center">
+        <CheckBox id="${id}_sel" text="Вибрати" checked="${sel}" />
+        <Button id="${id}_up" width="36" height="36" padding="4" tooltip_str="Вище в списку"><label text="▲" /></Button>
+        <Button id="${id}_dn" width="36" height="36" padding="4" tooltip_str="Нижче в списку"><label text="▼" /></Button>
+        <Button id="${id}_tofolder" height="36" padding="6" tooltip_str="Потім натисни «Сюди» на потрібній папці"><label text="У папку" weight="bold" /></Button>
+        <Button id="${id}_out" height="36" padding="6" tooltip_str="Винести з папки на верхній рівень"><label text="З папки" weight="bold" /></Button>
+        <Button id="${id}_style" height="36" padding="6" tooltip_str="Свій вигляд цієї речі: колір, візерунок, товщина"><label text="${style_text}" weight="bold" /></Button>
+      </div>
     </rectangle>
+  </template>
+
+  <!-- a folder of «Кімната»: fold, name, switch, order, look, brightness of everything inside -->
+  <template name="RoomFolderRow">
+    <rectangle id="${id}" flex_direction="column" gap="6" padding="8" round="10" border="2" border_color="${border}" color="background_contrast" width="100%">
+      <div id="${id}_top" gap="8" align_items="center">
+        <Button id="${id}_fold" width="40" height="40" padding="6" tooltip_str="Згорнути / розгорнути"><label text="${mark}" weight="bold" /></Button>
+        <EditBox id="${id}_name" text="${name}" width="220" />
+        <label text="${count}" />
+        <CheckBox id="${id}_on" text="Показувати" checked="${checked}" />
+        <Button id="${id}_up" width="36" height="36" padding="4" tooltip_str="Папку вище"><label text="▲" /></Button>
+        <Button id="${id}_dn" width="36" height="36" padding="4" tooltip_str="Папку нижче"><label text="▼" /></Button>
+        <Button id="${id}_style" height="36" padding="6" tooltip_str="Вигляд усіх речей у папці (якщо в речі немає свого)"><label text="${style_text}" weight="bold" /></Button>
+      </div>
+      <div gap="8" align_items="center">
+        <Slider id="${id}_br" width="180" height="24" min_value="0.1" max_value="1" step="0.05" value="${brightness}" />
+        <label text="Яскравість папки" weight="bold" />
+        <Button id="${id}_selall" height="36" padding="6" tooltip_str="Вибрати всі речі цієї папки"><label text="Вибрати всі" weight="bold" /></Button>
+        <Button id="${id}_del" height="36" padding="6" tooltip_str="Папка зникає, речі виходять на верхній рівень"><label text="Видалити папку" weight="bold" /></Button>
+        <Button id="${id}_delall" height="36" padding="6" color="danger" tooltip_str="Папка зникає разом з усіма речами в ній"><label text="З речами" weight="bold" /></Button>
+      </div>
+    </rectangle>
+  </template>
+
+  <!-- the look editor under a row: colour, pattern, thickness, size of cells, light -->
+  <template name="RoomStylePanel">
+    <rectangle id="room_sty" flex_direction="column" gap="6" padding="8" round="10" border="2" border_color="primary" color="background" width="100%">
+      <label id="room_sty_title" text="${title}" weight="bold" />
+      <div id="room_sty_colors" gap="6" align_items="center" flex_wrap="wrap" />
+      <div id="room_sty_patterns" gap="6" align_items="center" flex_wrap="wrap" />
+      <div gap="8" align_items="center">
+        <Slider id="room_sty_line" width="160" height="24" min_value="1" max_value="6" step="1" value="${line}" />
+        <label text="Товщина" weight="bold" />
+        <Slider id="room_sty_cell" width="160" height="24" min_value="0.1" max_value="1" step="0.05" value="${cell}" />
+        <label text="Розмір клітинки, м" weight="bold" />
+      </div>
+      <div gap="8" align_items="center">
+        <Slider id="room_sty_glow" width="160" height="24" min_value="0.1" max_value="1" step="0.05" value="${glow}" />
+        <label text="Світіння" weight="bold" />
+        <Slider id="room_sty_fill" width="160" height="24" min_value="0" max_value="1" step="0.05" value="${fill}" />
+        <label text="Заливка" weight="bold" />
+      </div>
+      <div gap="8" align_items="center">
+        <Button id="room_sty_reset" height="36" padding="6" tooltip_str="Прибрати свій вигляд: буде як у папки або типовий"><label text="Скинути до успадкованого" weight="bold" /></Button>
+        <Button id="room_sty_close" height="36" padding="6"><label text="Закрити" weight="bold" /></Button>
+      </div>
+    </rectangle>
+  </template>
+
+  <template name="RoomColorButton">
+    <Button id="${id}" width="40" height="40" padding="4" color="${color}" border="2" border_color="${border}" tooltip_str="${tooltip}"><label text="${mark}" weight="bold" /></Button>
   </template>
 
   <!-- one element of the keyboard's top strip: name, shown, up/down, size, delete -->

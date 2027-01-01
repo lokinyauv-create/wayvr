@@ -1,0 +1,60 @@
+use crate::{
+    gui::{
+        panel::{GuiPanel, NewGuiPanelParams},
+        timer::GuiTimer,
+    },
+    state::AppState,
+    windowing::{Z_ORDER_WATCH, window::OverlayWindowConfig},
+};
+use glam::{Affine3A, Vec3};
+use std::time::Duration;
+use wlx_common::{
+    common::LeftRight,
+    watch_place::{WATCH_POS, WATCH_ROT, WATCH_SCALE},
+    windowing::{OverlayWindowState, Positioning},
+};
+
+pub const STRIDEWALK_NAME: &str = "stridewalk";
+
+
+/// "Ходьба на місці" panel next to the watch (same place as the tracker panel); toggled by a button on the watch
+pub fn create_stridewalk(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {
+    let mut panel = GuiPanel::new_from_template(
+        app,
+        "gui/stridewalk.xml",
+        (),
+        NewGuiPanelParams::default(),
+    )?;
+
+    // refreshes the labels (they listen to the internal state change events)
+    panel
+        .timers
+        .push(GuiTimer::new(Duration::from_millis(250), 0));
+
+    panel.update_layout(app)?;
+
+    let offset = WATCH_ROT * Vec3::new(-super::trackers::SLIDE_OUT * WATCH_SCALE, 0.0, 0.0);
+
+    Ok(OverlayWindowConfig {
+        name: STRIDEWALK_NAME.into(),
+        z_order: Z_ORDER_WATCH,
+        default_state: OverlayWindowState {
+            grabbable: false,
+            interactable: true,
+            positioning: Positioning::FollowHand {
+                hand: LeftRight::Left,
+                lerp: 1.0,
+            },
+            transform: Affine3A::from_scale_rotation_translation(
+                Vec3::ONE * WATCH_SCALE,
+                WATCH_ROT,
+                WATCH_POS + offset,
+            ),
+            angle_fade: true,
+            ..OverlayWindowState::default()
+        },
+        show_on_spawn: false,
+        global: true,
+        ..OverlayWindowConfig::from_backend(Box::new(panel))
+    })
+}

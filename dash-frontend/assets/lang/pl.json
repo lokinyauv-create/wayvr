@@ -88,6 +88,8 @@
 				"SPACE_DRAG": "Przeciąganie przestrzeni gry",
 				"SPACE_ROTATE": "Obrót przestrzeni gry",
 				"SPACE_RESET": "Reset przestrzeni gry",
+				"SNAP_TURN_LEFT": "Obrót skokowy w lewo",
+				"SNAP_TURN_RIGHT": "Obrót skokowy w prawo",
 				"CLICK_MODIFIER_RIGHT": "Modyfikator prawego kliknięcia",
 				"CLICK_MODIFIER_MIDDLE": "Modyfikator środkowego przycisku myszy",
 				"MOVE_MOUSE": "Przesuń mysz (jeśli domyślnie wyłączona)",
@@ -311,6 +313,14 @@
 	"DOWNLOADING_FILE": "Pobieranie pliku...",
 	"FAILED_TO_LAUNCH_APPLICATION": "Błąd uruchamiania aplikacji:",
 	"GAME_LAUNCHED": "Gra uruchomiona",
+	"GAME_LAUNCHER": {
+		"ASK": "Niech Steam pyta",
+		"HOW_TO_START": "Jak uruchamiać tę grę (zostanie zapamiętane)",
+		"IN_VR": "W VR",
+		"IN_VR_OPENXR": "W VR (OpenXR)",
+		"NORMAL": "Normalnie",
+		"ON_DESKTOP": "Na pulpicie, bez VR"
+	},
 	"GAME_LIST": {
 		"NO_GAMES_FOUND": "Nie znaleziono gier",
 		"RUNNING_GAMES_LIST": "Lista uruchomionych gier"

@@ -56,6 +56,8 @@ pub enum InputTask {
 #[allow(dead_code)]
 pub enum OpenVrTask {
     ColorGain(ColorChannel, f32),
+    /// Both eyes of the running game side by side, into this file and `.png` (the first one: one eye only)
+    Screenshot([std::path::PathBuf; 2]),
 }
 
 #[cfg(feature = "openxr")]

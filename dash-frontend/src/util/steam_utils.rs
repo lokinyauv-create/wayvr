@@ -1,13 +1,16 @@
 use keyvalues_parser::{Obj, Vdf};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{
+	hash::{Hash, Hasher},
+	path::PathBuf,
+};
 
 #[derive(Clone)]
 pub struct SteamUtils {
 	steam_root: PathBuf,
 }
 
-fn get_steam_root() -> anyhow::Result<PathBuf> {
+pub fn get_steam_root() -> anyhow::Result<PathBuf> {
 	let home = PathBuf::from(std::env::var("HOME")?);
 
 	let steam_paths: [&str; 3] = [
@@ -24,7 +27,7 @@ fn get_steam_root() -> anyhow::Result<PathBuf> {
 
 pub type AppID = String;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppManifest {
 	pub app_id: AppID,
 	pub run_game_id: AppID,
@@ -50,48 +53,34 @@ fn get_str_first<'a>(obj: &'a Obj<'_>, key: &str) -> Option<&'a str> {
 	obj.get(key)?.first()?.get_str()
 }
 
-fn vdf_parse_libraryfolders<'a>(vdf_root: &'a Vdf<'a>) -> Option<Vec<AppEntry>> {
-	let obj_libraryfolders = vdf_root.value.get_obj()?;
+/// The folders of all Steam libraries
+fn vdf_parse_libraryfolders<'a>(vdf_root: &'a Vdf<'a>) -> Option<Vec<PathBuf>> {
+	let folders = vdf_root.value.get_obj()?;
+	Some(
+		(0..)
+			.map_while(|num: u32| get_obj_first(folders, &num.to_string()))
+			.filter_map(|f| get_str_first(f, "path").map(PathBuf::from))
+			.collect(),
+	)
+}
 
-	let mut res = Vec::<AppEntry>::new();
-
-	let mut num = 0;
-
-	#[allow(clippy::while_let_loop)]
-	loop {
-		let Some(library_folder) = get_obj_first(obj_libraryfolders, format!("{}", num).as_str()) else {
-			// no more libraries to find
-			break;
-		};
-
-		let Some(apps) = get_obj_first(library_folder, "apps") else {
-			// no apps?
-			num += 1;
-			continue;
-		};
-
-		let Some(path) = get_str_first(library_folder, "path") else {
-			// no path?
-			num += 1;
-			continue;
-		};
-
-		//log::trace!("path: {}", path);
-
-		res.extend(
-			apps
-				.iter()
-				.filter_map(|item| item.0.parse::<u64>().ok())
-				.map(|app_id| AppEntry {
-					app_id: app_id.to_string(),
-					root_path: String::from(path),
-				}),
-		);
-
-		num += 1;
+/// The games are taken from the manifests themselves: the list inside `libraryfolders.vdf` is written by Steam
+/// only now and then, so a game installed a minute ago would be missing
+fn find_manifests(libraries: &[PathBuf]) -> Vec<AppEntry> {
+	let mut res: Vec<AppEntry> = Vec::new();
+	for lib in libraries {
+		for e in std::fs::read_dir(lib.join("steamapps")).into_iter().flatten().flatten() {
+			let name = e.file_name();
+			let Some(id) = name.to_str().and_then(|n| n.strip_prefix("appmanifest_")?.strip_suffix(".acf")) else {
+				continue;
+			};
+			if id.parse::<u64>().is_ok() && res.iter().all(|r| r.app_id != id) {
+				res.push(AppEntry { app_id: id.to_string(), manifest: e.path() });
+			}
+		}
 	}
-
-	Some(res)
+	res.sort_by(|a, b| a.app_id.cmp(&b.app_id));
+	res
 }
 
 fn vdf_parse_appstate<'a>(app_id: AppID, vdf_root: &'a Vdf<'a>) -> Option<AppManifest> {
@@ -121,13 +110,14 @@ fn vdf_parse_appstate<'a>(app_id: AppID, vdf_root: &'a Vdf<'a>) -> Option<AppMan
 }
 
 struct AppEntry {
-	pub root_path: String,
+	pub manifest: PathBuf,
 	pub app_id: AppID,
 }
 
 pub fn launch(app_id: &AppID) -> anyhow::Result<()> {
-	log::info!("Launching Steam game with AppID {}", app_id);
-	call_steam(&format!("steam://rungameid/{}", app_id))?;
+	let url = super::steam_launch::url_for(app_id);
+	log::info!("Launching Steam game: {url}");
+	call_steam(&url)?;
 	Ok(())
 }
 
@@ -245,10 +235,7 @@ impl SteamUtils {
 	}
 
 	fn get_app_manifest(&self, app_entry: &AppEntry) -> anyhow::Result<AppManifest> {
-		let manifest_path =
-			PathBuf::from(&app_entry.root_path).join(format!("steamapps/appmanifest_{}.acf", app_entry.app_id));
-
-		let vdf_data = std::fs::read_to_string(manifest_path)?;
+		let vdf_data = std::fs::read_to_string(&app_entry.manifest)?;
 		let vdf_root = keyvalues_parser::parse(&vdf_data)?.into_vdf();
 
 		let Some(manifest) = vdf_parse_appstate(app_entry.app_id.clone(), &vdf_root) else {
@@ -258,15 +245,24 @@ impl SteamUtils {
 		Ok(manifest)
 	}
 
-	pub fn list_installed_games(&self, sort_method: GameSortMethod) -> anyhow::Result<Vec<AppManifest>> {
-		let path = self.get_dir_steamapps().join("libraryfolders.vdf");
-		let vdf_data = std::fs::read_to_string(path)?;
-
+	fn libraries(&self) -> anyhow::Result<Vec<PathBuf>> {
+		let vdf_data = std::fs::read_to_string(self.get_dir_steamapps().join("libraryfolders.vdf"))?;
 		let vdf_root = keyvalues_parser::parse(&vdf_data)?.into_vdf();
+		vdf_parse_libraryfolders(&vdf_root).ok_or_else(|| anyhow::anyhow!("Failed to fetch Steam libraries"))
+	}
 
-		let Some(apps) = vdf_parse_libraryfolders(&vdf_root) else {
-			anyhow::bail!("Failed to fetch installed Steam apps");
-		};
+	/// Changes when a manifest is written, added or removed: cheap, nothing is read but the dates
+	pub fn manifests_stamp(&self) -> u64 {
+		let mut h = std::hash::DefaultHasher::new();
+		for e in find_manifests(&self.libraries().unwrap_or_default()) {
+			e.app_id.hash(&mut h);
+			e.manifest.metadata().and_then(|m| m.modified()).ok().hash(&mut h);
+		}
+		h.finish()
+	}
+
+	pub fn list_installed_games(&self, sort_method: GameSortMethod) -> anyhow::Result<Vec<AppManifest>> {
+		let apps = find_manifests(&self.libraries()?);
 
 		let mut games: Vec<AppManifest> = apps
 			.iter()
@@ -300,5 +296,32 @@ impl SteamUtils {
 		}
 
 		Ok(games)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_new_game_is_seen_at_once_and_a_removed_one_is_gone() {
+		let root = std::env::temp_dir().join(format!("wayvr-steam-test-{}", std::process::id()));
+		let apps = root.join("steamapps");
+		std::fs::create_dir_all(&apps).unwrap();
+		// (the list of apps in this file is out of date, as in life)
+		std::fs::write(apps.join("libraryfolders.vdf"), format!("\"libraryfolders\"\n{{\n\"0\"\n{{\n\"path\" \"{}\"\n\"apps\"\n{{\n\"1\" \"5\"\n}}\n}}\n}}\n", root.display())).unwrap();
+		let put = |id: u32, name: &str, played: u32| std::fs::write(apps.join(format!("appmanifest_{id}.acf")), format!("\"AppState\"\n{{\n\"name\" \"{name}\"\n\"StateFlags\" \"4\"\n\"LastPlayed\" \"{played}\"\n}}\n")).unwrap();
+		let s = SteamUtils { steam_root: root.clone() };
+		let names = || s.list_installed_games(GameSortMethod::PlayDateDesc).unwrap().into_iter().map(|g| g.name).collect::<Vec<_>>();
+		put(1, "One", 10);
+		let before = s.manifests_stamp();
+		assert_eq!(names(), ["One"]);
+		assert_eq!(s.manifests_stamp(), before);
+		put(2, "Two", 20);
+		assert_ne!(s.manifests_stamp(), before);
+		assert_eq!(names(), ["Two", "One"]);
+		std::fs::remove_file(apps.join("appmanifest_1.acf")).unwrap();
+		assert_eq!(names(), ["Two"]);
+		std::fs::remove_dir_all(&root).unwrap();
 	}
 }

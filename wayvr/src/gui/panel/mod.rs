@@ -43,10 +43,12 @@ use wlx_common::timestep::Timestep;
 
 pub mod button;
 pub mod device_list;
+pub mod fixed_scale;
 mod label;
 pub mod overlay_list;
 pub mod plugins;
 pub mod set_list;
+pub mod stridewalk;
 pub mod trackers;
 
 const DEFAULT_MAX_SIZE: f32 = 2048.0;
@@ -65,6 +67,9 @@ pub struct GuiPanel<S> {
     pub initialized: bool,
     pub doc_extra: Option<ParseDocumentExtra>,
     pub extra_attribs: IdMap<BackendAttrib, BackendAttribValue>,
+    /// keeps the size of the pixels and the place of one element when the panel changes its shape
+    pub fixed_scale: Option<fixed_scale::FixedScale>,
+    fit: fixed_scale::Fit,
     interaction_transform: Option<Affine2>,
     context: WguiContext,
     timestep: Timestep,
@@ -176,6 +181,8 @@ impl<S: 'static> GuiPanel<S> {
             parser_state,
             max_size: vec2(DEFAULT_MAX_SIZE as _, DEFAULT_MAX_SIZE as _),
             timers: vec![],
+            fixed_scale: None,
+            fit: Default::default(),
             interaction_transform: None,
             on_notify: None,
             gui_scale: params.gui_scale,
@@ -241,6 +248,19 @@ impl<S: 'static> GuiPanel<S> {
         Ok(())
     }
 
+    /// The picture of the panel (now `extent` pixels) got a new shape: where it is on the overlay
+    fn refit(&mut self, extent: [u32; 2]) {
+        self.fit = self
+            .fixed_scale
+            .and_then(|fixed| {
+                let anchor = self.parser_state.get_widget_id(fixed.anchor_id).ok()?;
+                let top = self.layout.state.get_widget_absolute_pos(anchor)?.y;
+                Some(fixed.fit(extent, top * self.gui_scale))
+            })
+            .unwrap_or_default();
+        self.interaction_transform = Some(ui_transform(extent) * self.fit.to_picture());
+    }
+
     pub fn push_event(&mut self, app: &mut AppState, event: &WguiEvent) -> EventResult {
         match self.layout.push_event(event, app, &mut self.state) {
             Ok(r) => r,
@@ -265,10 +285,10 @@ impl<S: 'static> OverlayBackend for GuiPanel<S> {
     fn init(&mut self, app: &mut AppState) -> anyhow::Result<()> {
         if self.layout.content_size.x * self.layout.content_size.y != 0.0 {
             self.update_layout(app)?;
-            self.interaction_transform = Some(ui_transform([
+            self.refit([
                 self.layout.content_size.x as _,
                 self.layout.content_size.y as _,
-            ]));
+            ]);
             self.initialized = true;
         }
         Ok(())
@@ -296,6 +316,9 @@ impl<S: 'static> OverlayBackend for GuiPanel<S> {
         while self.timestep.on_tick() {
             self.layout.tick()?;
         }
+        // changes made from outside (texts, colours, highlights) wait in a queue that only `update` reads.
+        // Costs nothing when there are none.
+        self.update_layout(app)?;
 
         if self.layout.content_size.x * self.layout.content_size.y == 0.0 {
             log::trace!("Unable to render: content size 0");
@@ -310,14 +333,16 @@ impl<S: 'static> OverlayBackend for GuiPanel<S> {
             self.process_custom_elems(app);
         }
 
-        if !self
-            .last_content_size
-            .abs_diff_eq(self.layout.content_size, 0.1 /* pixels */)
+        // (a panel with a fixed scale is fitted when its picture is drawn, see `render`)
+        if self.fixed_scale.is_none()
+            && !self
+                .last_content_size
+                .abs_diff_eq(self.layout.content_size, 0.1 /* pixels */)
         {
-            self.interaction_transform = Some(ui_transform([
+            self.refit([
                 self.layout.content_size.x as _,
                 self.layout.content_size.y as _,
-            ]));
+            ]);
             self.last_content_size = self.layout.content_size;
         }
 
@@ -332,6 +357,9 @@ impl<S: 'static> OverlayBackend for GuiPanel<S> {
         self.context
             .update_viewport(&mut app.wgui_shared, rdr.extent, self.gui_scale)?;
         self.update_layout(app)?;
+        if self.fixed_scale.is_some() {
+            self.refit(rdr.extent);
+        }
         let globals = self.layout.state.globals.clone(); // sorry
         let mut globals = globals.get();
 
@@ -357,6 +385,7 @@ impl<S: 'static> OverlayBackend for GuiPanel<S> {
                 self.max_size.x.min(self.layout.content_size.x) as _,
                 self.max_size.y.min(self.layout.content_size.y) as _,
             ],
+            transform: self.fit.transform(),
             ..Default::default()
         })
     }
@@ -495,6 +524,15 @@ fn log_cmd_invalid_arg(
     );
 }
 
+/// The widget with this id, also if it belongs to a component: the id of a `<Button>` is not among the ids
+/// of plain widgets
+pub fn widget_or_component(parser_state: &ParserState, id: &str) -> anyhow::Result<WidgetID> {
+    parser_state
+        .get_widget_id(id)
+        .or_else(|_| parser_state.fetch_component_by_id(id).map(|c| c.0.base().get_id()))
+        .with_context(|| format!("No widget with the id \"{id}\"."))
+}
+
 pub fn apply_custom_command<T>(
     panel: &mut GuiPanel<T>,
     app: &mut AppState,
@@ -557,10 +595,7 @@ pub fn apply_custom_command<T>(
             }
         }
         ModifyPanelCommand::SetVisible(visible) => {
-            let wid = panel
-                .parser_state
-                .get_widget_id(element)
-                .context("No widget with such id.")?;
+            let wid = widget_or_component(&panel.parser_state, element)?;
             com.alterables.set_widget_visible(wid, *visible);
             com.alterables.mark_redraw();
         }

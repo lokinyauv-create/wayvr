@@ -195,6 +195,23 @@ impl<'c> SystemManager<'c> {
         poses
     }
 
+    /// How far the eye sees to the left, right, "top" and "bottom", as tangents. The names of the last
+    /// two are swapped in OpenVR: with up positive (see Valve's example of the projection matrix) the
+    /// upper edge is "bottom" and the lower one is "top".
+    pub fn get_projection_raw(&mut self, eye: sys::EVREye) -> [f32; 4] {
+        let [mut left, mut right, mut top, mut bottom] = [0.0f32; 4];
+        unsafe {
+            self.inner
+                .as_mut()
+                .GetProjectionRaw(eye, &mut left, &mut right, &mut top, &mut bottom)
+        };
+        [left, right, top, bottom]
+    }
+
+    pub fn get_eye_to_head_transform(&mut self, eye: sys::EVREye) -> HmdMatrix34_t {
+        unsafe { self.inner.as_mut().GetEyeToHeadTransform(eye) }
+    }
+
     pub fn get_raw_zero_pose_to_standing_absolute_tracking_pose<'ret, 'manager: 'ret>(
         &'manager mut self,
     ) -> HmdMatrix34_t {

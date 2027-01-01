@@ -121,7 +121,7 @@
 		"GRABBING_FLOATING": "This overlay is Floating and will stay in place, unless recentered.",
 		"GRABBING_FOLLOW": "This overlay will follow the device it is attached to.",
 		"GRABBING_STATIC": "This overlay is Static and will stay in place, ignoring recenter.",
-		"GRABBING_WATCH": "To swap hands, move the watch in front and grab it with the other hand.",
+		"GRABBING_WATCH": "The watch stays where you let go of it; its lock button keeps it there. To swap hands, move the watch in front and grab it with the other hand.",
 		"UNRESTRICTED_MOVEMENT": "Unrestricted movement"
 	},
 	"SCREENCAST": {
@@ -179,5 +179,34 @@
 		"SELECT_SCREEN_CAST_FOR": "Select screen cast for display {DISPLAY}",
 		"CANNOT_CAPTURE_KBD_MOUSE": "Could not initialize keyboard/mouse capture!\nCheck that your user is in the 'input' group.",
 		"WE_ARE_GRABBING": "WayVR has your keyboard and mouse!\nPress Super+Z to release."
+	},
+	"HAND_FRAME": {
+		"TITLE": "Hand frame",
+		"FOLDER": "Hand frame",
+		"HOW": "Hold both grips and make a picture frame with your hands. Right trigger: take it",
+		"PHOTO": "Photo",
+		"TRANSLATE": "Translation",
+		"CODE": "QR code",
+		"HINT_SHOOT": "Right trigger: take it",
+		"HINT_MODE": "Left trigger: another mode",
+		"HINT_SIZE": "Right stick: size of the frame",
+		"COPY": "Copy",
+		"COPIED": "Copied ✓",
+		"DO_TRANSLATE": "Translate",
+		"OPEN": "Open",
+		"TRASH": "To trash",
+		"CLOSE": "Close",
+		"CLOSE_HINT": "Hold: close all cards",
+		"WAIT": "Reading and translating the text…",
+		"NO_CODE": "No QR code seen here. Try closer or straighter",
+		"NO_TRANSLATION": "Could not translate. The helper may be asleep",
+		"OPENED": "Opened on the monitor",
+		"NO_PICTURE": "Could not take the picture",
+		"NOT_SUPPORTED": "No pictures here: no connection to Monado or SteamVR",
+		"OUT_OF_VIEW": "The frame is out of view. Hold your hands in front of your eyes",
+		"NOT_SAVED": "Could not save the photo",
+		"NOT_COPIED": "Could not copy",
+		"NOT_TRASHED": "Could not move the photo to the trash",
+		"NOT_OPENED": "Could not open the link"
 	}
 }

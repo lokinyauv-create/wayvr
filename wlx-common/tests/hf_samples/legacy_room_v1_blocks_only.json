@@ -1,0 +1,20 @@
+{
+    "version": 1,
+    "floorHeight": 0.0,
+    "blocks": [
+        {
+            "blockId": "wall",
+            "position": { "x": 0.0, "y": 0.0, "z": 1.0 },
+            "rotation": { "x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0 }
+        },
+        {
+            "blockId": "baseBlock",
+            "position": { "x": 1.5, "y": 0.0, "z": -2.0 },
+            "rotation": { "x": 0.0, "y": 0.7071068, "z": 0.0, "w": 0.7071068 },
+            "scale": { "x": 4.0, "y": 2.5, "z": 0.1 },
+            "parameters": [
+                { "key": "group.id", "value": "3" }
+            ]
+        }
+    ]
+}

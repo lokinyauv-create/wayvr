@@ -50,6 +50,8 @@
 		"POSITIONING": "配置",
 		"RESIZE_PRESS_AND_DRAG": "リサイズ (押し込みながらドラッグ)",
 		"RESIZE_CORNER": "ドラッグしてリサイズ",
+		"ALIGN_TO_HMD_HELP": "ウィンドウが表示されると、あなたの方を向きます",
+		"BLOCK_INPUT_HELP": "このウィンドウを指している間、ボタン操作はゲームに届きません",
 		"POS_ANCHORED": "セット追従：セットと一緒に移動。デフォルト。"
 	},
 	"DEFINITIONS": {
@@ -177,5 +179,34 @@
 		"SELECT_SCREEN_CAST_FOR": "ディスプレイ {DISPLAY} のスクリーンキャストを選択してください",
 		"CANNOT_CAPTURE_KBD_MOUSE": "キーボード/マウスのキャプチャを初期化できませんでした！\nユーザーが 'input' グループに所属しているか確認してください。",
 		"WE_ARE_GRABBING": "WayVR がキーボードとマウスを制御しています。\n解除するには、Super+Zを押してください。"
+	},
+	"HAND_FRAME": {
+		"TITLE": "ハンドフレーム",
+		"FOLDER": "ハンドフレーム",
+		"HOW": "両手のグリップを握り、両手でフレームの形を作ってください。右トリガー：撮影",
+		"PHOTO": "写真",
+		"TRANSLATE": "翻訳",
+		"CODE": "QRコード",
+		"HINT_SHOOT": "右トリガー：撮影",
+		"HINT_MODE": "左トリガー：モード切り替え",
+		"HINT_SIZE": "右スティック：フレームの大きさ",
+		"COPY": "コピー",
+		"COPIED": "コピーしました ✓",
+		"DO_TRANSLATE": "翻訳する",
+		"OPEN": "開く",
+		"TRASH": "ゴミ箱へ",
+		"CLOSE": "閉じる",
+		"CLOSE_HINT": "長押し：すべてのカードを閉じる",
+		"WAIT": "文字を読み取って翻訳しています…",
+		"NO_CODE": "QRコードが見つかりません。もっと近づくか、まっすぐにしてください",
+		"NO_TRANSLATION": "翻訳できませんでした。アシスタントが停止しているかもしれません",
+		"OPENED": "モニターで開きました",
+		"NO_PICTURE": "撮影できませんでした",
+		"NOT_SUPPORTED": "撮影できません：MonadoまたはSteamVRに接続されていません",
+		"OUT_OF_VIEW": "フレームが視界の外にあります。両手を目の前に上げてください",
+		"NOT_SAVED": "写真を保存できませんでした",
+		"NOT_COPIED": "コピーできませんでした",
+		"NOT_TRASHED": "写真をゴミ箱に移動できませんでした",
+		"NOT_OPENED": "リンクを開けませんでした"
 	}
 }

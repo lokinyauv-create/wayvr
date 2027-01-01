@@ -24,6 +24,8 @@ pub mod pw;
 #[cfg(feature = "wayland")]
 pub mod wl;
 pub use wl::repick_screen;
+#[cfg(feature = "wayland")]
+pub use wl::create_screens_wayland as create_screens_wayland_pub;
 #[cfg(feature = "x11")]
 pub mod x11;
 

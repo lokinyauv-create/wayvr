@@ -1,0 +1,37 @@
+<layout version="2">
+  <!-- A photo made with the hands (overlays/hand_frame.rs): the picture, the text found in it, buttons.
+       What a button does is its "action", see `Action` there -->
+  <template name="CardButton">
+    <Button id="${action}" _press="::PhotoCard ${action}" color="${color}" height="52" padding_left="14" padding_right="16"
+      gap="8" border="2" round="10" flex_direction="row" align_items="center" justify_content="center">
+      <sprite src="${icon}" width="26" height="26" />
+      <label id="${action}_text" translation="${text}" size="20" weight="bold" />
+    </Button>
+  </template>
+
+  <elements>
+    <rectangle width="~card_width" padding="12" gap="12" flex_direction="column" align_items="center"
+      color="background(opacity-0.95)" border="2" border_color="outline" round="16">
+      <image id="photo" src_ext="~photo" width="~photo_width" height="~photo_height"
+        min_width="~photo_width" min_height="~photo_height" round="8" />
+
+      <div flex_direction="row" flex_wrap="wrap" gap="8" align_items="center" justify_content="center">
+        <CardButton action="copy" icon="@/keyboard/copy.svg" text="HAND_FRAME.COPY" color="primary" />
+        <CardButton action="translate" icon="@/icons/translate.svg" text="HAND_FRAME.DO_TRANSLATE" color="primary" />
+        <CardButton action="open" icon="@/icons/open.svg" text="HAND_FRAME.OPEN" color="primary" />
+        <CardButton action="trash" icon="@/keyboard/trash.svg" text="HAND_FRAME.TRASH" color="danger" />
+        <Button id="close" _short_release="::PhotoCard close" _long_release="::PhotoCard close_all" color="tertiary"
+          height="52" padding_left="14" padding_right="16" gap="8" border="2" round="10" flex_direction="row"
+          align_items="center" justify_content="center" tooltip="HAND_FRAME.CLOSE_HINT" tooltip_side="top">
+          <sprite src="@/keyboard/close.svg" width="26" height="26" />
+          <label translation="HAND_FRAME.CLOSE" size="20" weight="bold" />
+        </Button>
+      </div>
+
+      <!-- (below the buttons: they stay where they are when a text comes or gets longer) -->
+      <rectangle id="result_box" width="100%" padding="14" color="background_contrast" border="2" border_color="outline" round="10">
+        <label id="result" text="" wrap="1" size="24" color="on_background" />
+      </rectangle>
+    </rectangle>
+  </elements>
+</layout>

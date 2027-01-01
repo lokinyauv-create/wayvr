@@ -119,11 +119,7 @@ pub fn parse_text_style(ctx: &ParserContext<'_>, attribs: &[AttribPair], tag_nam
 					}
 				}
 				"wrap" => {
-					if let Ok(y) = value.parse::<i32>() {
-						style.wrap = y == 1;
-					} else {
-						ctx.print_invalid_attrib(tag_name, key, value);
-					}
+					ctx.parse_check_bool(tag_name, key, value, &mut style.wrap);
 				}
 				_ => {}
 			}

@@ -3,7 +3,7 @@ use crate::{
 	i18n::Translation,
 	layout::WidgetID,
 	parser::{
-		AttribPair, ParseChildResult, ParserContext, ParserFile, parse_children, parse_i32, parse_widget_universal,
+		AttribPair, ParseChildResult, ParserContext, ParserFile, parse_children, parse_widget_universal,
 		style::{parse_style, parse_text_style},
 	},
 	widget::label::{WidgetLabel, WidgetLabelParams},
@@ -26,11 +26,7 @@ pub fn parse_widget_label<'a>(
 		let (key, value) = (pair.attrib.as_ref(), pair.value.as_ref());
 		match key {
 			"wrap" => {
-				if let Some(num) = parse_i32(value) {
-					params.style.wrap = num == 1;
-				} else {
-					ctx.print_invalid_attrib(tag_name, key, value);
-				}
+				ctx.parse_check_bool(tag_name, key, value, &mut params.style.wrap);
 			}
 			"text" => {
 				if !value.is_empty() {

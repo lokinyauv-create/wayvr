@@ -42,6 +42,9 @@ mod rate_limiter;
 mod testbed;
 mod vulkan;
 
+/// loop iteration counter (for CLICKS / SHOT_ITER)
+static ITER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn init_logging() {
 	tracing_subscriber::registry()
 		.with(
@@ -311,8 +314,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 				// CLICKS="x,y@n;x,y@n": scripted clicks for previews (at loop iteration n, layout units)
 				{
-					static ITER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 					let it = ITER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+					// WHEEL="x,y,dy@n;...": scroll wheel at loop iteration n
+					if let Ok(spec) = std::env::var("WHEEL") {
+						for c in spec.split(';') {
+							let Some((xyd, n)) = c.split_once('@') else { continue };
+							let v: Vec<f32> = xyd.split(',').filter_map(|t| t.parse().ok()).collect();
+							let (Some(&x), Some(&y), Some(&dy), Ok(n)) = (v.first(), v.get(1), v.get(2), n.parse::<u64>()) else { continue };
+							if it == n {
+								let pos = vec2(x, y);
+								testbed
+									.layout()
+									.push_event(
+										&wgui::event::Event::MouseWheel(MouseWheelEvent { pos, delta: vec2(0.0, dy), device: wgui::event::DeviceBitmask(0) }),
+										&mut (),
+										&mut (),
+									)
+									.unwrap();
+							}
+						}
+					}
 					if let Ok(spec) = std::env::var("CLICKS") {
 						for c in spec.split(';') {
 							let Some((xy, n)) = c.split_once('@') else { continue };
@@ -323,6 +344,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 							let pos = vec2(x, y);
 							let dev = wgui::event::DeviceBitmask(0);
 							let l = testbed.layout();
+							if n >= 20 && (it == n - 20 || it == n - 10) {
+								// hover first (like a real pointer), so the press lands on the widget under it
+								l.push_event(&wgui::event::Event::MouseMotion(MouseMotionEvent { pos, device: dev }), &mut (), &mut ()).unwrap();
+							}
 							if it == n {
 								l.push_event(&wgui::event::Event::MouseMotion(MouseMotionEvent { pos, device: dev }), &mut (), &mut ()).unwrap();
 								l.push_event(
@@ -331,7 +356,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 									&mut (),
 								)
 								.unwrap();
-							} else if it == n + 3 {
+							} else if it == n + 10 {
 								l.push_event(
 									&wgui::event::Event::MouseUp(MouseButtonEvent { pos, index: MouseButtonIndex::Left, device: dev }),
 									&mut (),
@@ -353,7 +378,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 					})
 					.unwrap();
 
-				if !render_context.dirty && !testbed.layout().check_toggle_needs_redraw() {
+				// SHOT_ITER=n: force drawing once the loop passed iteration n (static layouts stop redrawing)
+				let shot_due = std::env::var("SHOT_ITER")
+					.ok()
+					.and_then(|s| s.parse::<u64>().ok())
+					.is_some_and(|n| ITER.load(std::sync::atomic::Ordering::Relaxed) >= n);
+				if !shot_due && !render_context.dirty && !testbed.layout().check_toggle_needs_redraw() {
 					// no need to redraw
 					std::thread::sleep(std::time::Duration::from_millis(5)); // dirty fix to prevent cpu burning precious cycles doing a busy loop
 					return;
@@ -422,7 +452,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 					// SHOT=file.png [SHOT_FRAME=n]: save this frame to a file and quit (previews without a headset)
 					let shot = std::env::var("SHOT").ok().filter(|_| {
-						frame_index >= std::env::var("SHOT_FRAME").ok().and_then(|s| s.parse().ok()).unwrap_or(40)
+						if std::env::var("SHOT_ITER").is_ok() {
+							shot_due
+						} else {
+							frame_index >= std::env::var("SHOT_FRAME").ok().and_then(|s| s.parse().ok()).unwrap_or(40)
+						}
 					});
 					let shot_buf = shot.as_ref().map(|_| {
 						let buf = vulkano::buffer::Buffer::new_slice::<u8>(

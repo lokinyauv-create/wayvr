@@ -1,11 +1,15 @@
 pub mod anchor;
+pub mod camera;
 pub mod custom;
 pub mod dashboard;
 pub mod edit;
+pub mod hand_frame;
 pub mod keyboard;
 pub mod passthrough;
 pub mod screen;
+pub mod stridewalk;
 pub mod room;
+pub mod room_menu;
 pub mod toast;
 pub mod tools;
 pub mod trackers;

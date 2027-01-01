@@ -3,6 +3,7 @@ use std::ffi::CStr;
 use anyhow::{bail, ensure};
 use glam::{Affine3A, Quat, Vec3, Vec3A};
 use openxr::{self as xr, SessionCreateFlags, Version, sys::Handle};
+use wlx_common::hand_frame::{Eye, Fov};
 use xr::OverlaySessionCreateFlagsEXTX;
 
 macro_rules! next_chain_insert {
@@ -218,6 +219,22 @@ pub(super) fn ipd_from_views(views: &[xr::View]) -> f32 {
     let p1: Vec3 = Vec3M::from(views[1].pose.position).into();
 
     (p0.distance(p1) * 10000.0).round() * 0.1
+}
+
+pub(super) fn eyes_from_views(views: &[xr::View]) -> Option<[Eye; 2]> {
+    let eye = |view: &xr::View| Eye {
+        pose: posef_to_transform(&view.pose),
+        fov: Fov {
+            left: view.fov.angle_left.tan(),
+            right: view.fov.angle_right.tan(),
+            up: view.fov.angle_up.tan(),
+            down: view.fov.angle_down.tan(),
+        },
+    };
+    let [left, right, ..] = views else {
+        return None;
+    };
+    Some([eye(left), eye(right)])
 }
 
 pub(super) fn transform_to_norm_quat(transform: &Affine3A) -> Quat {

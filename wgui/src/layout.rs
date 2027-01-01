@@ -574,6 +574,7 @@ impl Layout {
 				&mut (user1, user2),
 			)?;
 		}
+		self.process_alterables(alterables)?;
 
 		Ok(event_result)
 	}
@@ -760,7 +761,8 @@ impl Layout {
 		self.animations.tick(&self.state, &mut alterables);
 		self.process_pending_widget_ticks(&mut alterables);
 		self.process_alterables(alterables)?;
-		self.try_recompute_layout(self.content_size /* cached value */)?;
+		// the size of the last update(), otherwise tick() and update() would recompute (and redraw) in turns forever
+		self.try_recompute_layout(self.prev_size)?;
 		self.process_pending_components();
 		Ok(())
 	}
@@ -1023,6 +1025,20 @@ impl LayoutState {
 		};
 
 		self.get_node_boundary(*node_id)
+	}
+
+	/// Position of a widget from the top left corner of the whole layout (`get_widget_boundary` is
+	/// relative to the parent). Scrolling is not taken into account.
+	pub fn get_widget_absolute_pos(&self, id: WidgetID) -> Option<Vec2> {
+		let mut node_id = *self.nodes.get(id)?;
+		let mut pos = Vec2::ZERO;
+		loop {
+			pos += self.get_node_boundary(node_id).pos;
+			match self.tree.parent(node_id) {
+				Some(parent) => node_id = parent,
+				None => return Some(pos),
+			}
+		}
 	}
 
 	pub fn get_widget_size(&self, id: WidgetID) -> Vec2 {

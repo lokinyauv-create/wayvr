@@ -104,39 +104,79 @@ pub fn candidates(current: &[String]) -> Vec<String> {
 	out
 }
 
-/// Is a process whose name or command line contains one of `games` running?
-pub fn any_running(games: &[String]) -> bool {
-	let Ok(rd) = std::fs::read_dir("/proc") else {
-		return false;
-	};
-	for e in rd.flatten() {
-		let name = e.file_name();
-		let name = name.to_string_lossy();
-		if !name.bytes().all(|b| b.is_ascii_digit()) {
-			continue;
-		}
-		let p = e.path();
-		let comm = std::fs::read_to_string(p.join("comm")).unwrap_or_default().to_lowercase();
-		let hit = |s: &str| games.iter().any(|g| !g.is_empty() && s.contains(g.as_str()));
-		if hit(&comm) {
-			return true;
-		}
-		let Ok(cmd) = std::fs::read(p.join("cmdline")) else {
-			continue;
-		};
-		// the program path (Wine games: comm is cut to 15 characters)
-		if let Some(first) = cmd.split(|b| *b == 0).next()
-			&& hit(&String::from_utf8_lossy(first).to_lowercase())
+/// Own helper programs named after the game ("vrchat-rejoin", "vrchat-kicks", ..). They outlive the game
+/// (the auto-rejoin by 3 minutes), so they must not count as the game itself.
+const HELPER_PREFIXES: &[&str] = &["vrchat-"];
+
+/// Does a process with this `comm` and command line (NUL separated) belong to one of `games`?
+fn matches(comm: &str, cmd: &[u8], games: &[String]) -> bool {
+	let comm = comm.trim().to_lowercase();
+	let first = cmd.split(|b| *b == 0).next().unwrap_or_default();
+	let first = String::from_utf8_lossy(first).to_lowercase();
+	// only the file name: a folder called "vrchat-something" is not the game
+	let exe = first.rsplit(['/', '\\']).next().unwrap_or_default();
+	// the program name too: comm of Wine games is cut to 15 characters
+	for name in [comm.as_str(), exe] {
+		if !HELPER_PREFIXES.iter().any(|h| name.starts_with(h))
+			&& games.iter().any(|g| !g.is_empty() && name.contains(g.as_str()))
 		{
 			return true;
 		}
-		// pieces like "appid=438100 " (Steam games) or a path are looked for in the whole command line
-		if !cmd.is_empty() {
-			let whole = String::from_utf8_lossy(&cmd).replace('\0', " ").to_lowercase();
-			if games.iter().any(|g| g.contains(['=', '/', ' ', '.']) && whole.contains(g.as_str())) {
-				return true;
-			}
-		}
 	}
-	false
+	// pieces like "appid=438100 " (Steam games) or a path are looked for in the whole command line
+	if cmd.is_empty() {
+		return false;
+	}
+	let whole = String::from_utf8_lossy(cmd).replace('\0', " ").to_lowercase();
+	games
+		.iter()
+		.any(|g| g.contains(['=', '/', ' ', '.']) && whole.contains(g.as_str()))
+}
+
+fn process_matches(pid: u32, games: &[String]) -> bool {
+	let p = std::path::Path::new("/proc").join(pid.to_string());
+	let Ok(comm) = std::fs::read(p.join("comm")) else {
+		return false;
+	};
+	let cmd = std::fs::read(p.join("cmdline")).unwrap_or_default();
+	matches(&String::from_utf8_lossy(&comm), &cmd, games)
+}
+
+/// The process of a running game from `games`. `last` = the one found before: while it lives only
+/// that one is looked at (cheap), so the caller can ask often and notice the exit at once.
+pub fn find_running(games: &[String], last: Option<u32>) -> Option<u32> {
+	if let Some(pid) = last
+		&& process_matches(pid, games)
+	{
+		return last;
+	}
+	std::fs::read_dir("/proc")
+		.ok()?
+		.flatten()
+		.filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+		.find(|pid| process_matches(*pid, games))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn m(comm: &str, cmd: &str) -> bool {
+		matches(comm, cmd.as_bytes(), &["vrchat".to_string(), "appid=620980 ".to_string()])
+	}
+
+	#[test]
+	fn game_counts() {
+		assert!(m("VRChat.exe\n", "Z:\\common\\VRChat\\VRChat.exe\0--no-vr\0"));
+		assert!(m("Main", "C:\\x\\VRChat.exe\0"));
+		assert!(m("reaper", "/x/reaper\0SteamLaunch\0AppId=620980\0--\0game\0"));
+	}
+
+	#[test]
+	fn helpers_do_not_count() {
+		assert!(!m("vrchat-rejoin\n", "/usr/bin/python3\0/home/u/.local/share/vrchat-auto-rejoin/auto_rejoin.py\0"));
+		assert!(!m("vrchat-kicks", "python3\0/home/u/.local/bin/vrchat-kicks\0"));
+		assert!(!m("python3", "/home/u/vrchat-stream/.venv/bin/python3\0x.py\0"));
+		assert!(!m("java", "/usr/lib/jvm/jre-25/bin/java\0-Dx=minecraft\0"));
+	}
 }

@@ -88,6 +88,8 @@
 				"SPACE_DRAG": "活动空间拖拽",
 				"SPACE_ROTATE": "旋转活动空间",
 				"SPACE_RESET": "重置活动空间",
+				"SNAP_TURN_LEFT": "向左分段转向",
+				"SNAP_TURN_RIGHT": "向右分段转向",
 				"CLICK_MODIFIER_RIGHT": "右键修饰键",
 				"CLICK_MODIFIER_MIDDLE": "中键点击修饰键",
 				"MOVE_MOUSE": "移动鼠标（默认关闭）",
@@ -311,6 +313,14 @@
 	"DOWNLOADING_FILE": "正在下载文件...",
 	"FAILED_TO_LAUNCH_APPLICATION": "启动应用程序失败：",
 	"GAME_LAUNCHED": "游戏已启动",
+	"GAME_LAUNCHER": {
+		"ASK": "每次由 Steam 询问",
+		"HOW_TO_START": "如何启动此游戏（会记住）",
+		"IN_VR": "以 VR 启动",
+		"IN_VR_OPENXR": "以 VR 启动 (OpenXR)",
+		"NORMAL": "正常启动",
+		"ON_DESKTOP": "在桌面启动，不使用 VR"
+	},
 	"GAME_LIST": {
 		"NO_GAMES_FOUND": "未找到游戏",
 		"RUNNING_GAMES_LIST": "运行中的游戏列表"

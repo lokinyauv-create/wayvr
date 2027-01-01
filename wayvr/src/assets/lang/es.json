@@ -50,7 +50,9 @@
 		"POS_STATIC": "Estático: No pertenece a ningún set, sin recentrar.",
 		"POSITIONING": "Posicionamiento",
 		"RESIZE_PRESS_AND_DRAG": "Redimensionar (presiona y arrastra)",
-		"RESIZE_CORNER": "Arrastrar para redimensionar"
+		"RESIZE_CORNER": "Arrastrar para redimensionar",
+		"ALIGN_TO_HMD_HELP": "Cuando aparece la ventana, se gira hacia ti",
+		"BLOCK_INPUT_HELP": "Mientras apuntas a esta ventana, las pulsaciones no llegan al juego"
 	},
 	"DEFINITIONS": {
 		"ANCHORED": "Anclado",
@@ -177,5 +179,34 @@
 		"SELECT_SCREEN_CAST_FOR": "Seleccionar transmisión de pantalla para la pantalla {DISPLAY}",
 		"CANNOT_CAPTURE_KBD_MOUSE": "¡No se pudo inicializar la captura de teclado/ratón!\nComprueba que tu usuario esté en el grupo 'input'.",
 		"WE_ARE_GRABBING": "¡WayVR tiene el control de tu teclado y ratón!\nPulsa Super+Z para liberarlos."
+	},
+	"HAND_FRAME": {
+		"TITLE": "Marco con las manos",
+		"FOLDER": "Marco con las manos",
+		"HOW": "Aprieta los dos agarres y forma un marco con las manos. Gatillo derecho: hacer la foto",
+		"PHOTO": "Foto",
+		"TRANSLATE": "Traducción",
+		"CODE": "Código QR",
+		"HINT_SHOOT": "Gatillo derecho: hacer la foto",
+		"HINT_MODE": "Gatillo izquierdo: otro modo",
+		"HINT_SIZE": "Stick derecho: tamaño del marco",
+		"COPY": "Copiar",
+		"COPIED": "Copiado ✓",
+		"DO_TRANSLATE": "Traducir",
+		"OPEN": "Abrir",
+		"TRASH": "A la papelera",
+		"CLOSE": "Cerrar",
+		"CLOSE_HINT": "Mantener pulsado: cerrar todas las tarjetas",
+		"WAIT": "Leyendo y traduciendo el texto…",
+		"NO_CODE": "Aquí no se ve ningún código QR. Prueba más cerca o más recto",
+		"NO_TRANSLATION": "No se pudo traducir. Puede que el asistente esté dormido",
+		"OPENED": "Abierto en el monitor",
+		"NO_PICTURE": "No se pudo hacer la foto",
+		"NOT_SUPPORTED": "Aquí no se pueden hacer fotos: no hay conexión con Monado o SteamVR",
+		"OUT_OF_VIEW": "El marco está fuera de la vista. Mantén las manos delante de los ojos",
+		"NOT_SAVED": "No se pudo guardar la foto",
+		"NOT_COPIED": "No se pudo copiar",
+		"NOT_TRASHED": "No se pudo mover la foto a la papelera",
+		"NOT_OPENED": "No se pudo abrir el enlace"
 	}
 }

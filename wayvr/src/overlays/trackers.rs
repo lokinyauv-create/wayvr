@@ -10,17 +10,15 @@ use glam::{Affine3A, Vec3};
 use std::time::Duration;
 use wlx_common::{
     common::LeftRight,
+    watch_place::{WATCH_POS, WATCH_ROT, WATCH_SCALE},
     windowing::{OverlayWindowState, Positioning},
 };
-
-use super::watch::{WATCH_POS, WATCH_ROT};
 
 pub const TRACKERS_NAME: &str = "trackers";
 
 /// The panel has the same size and sits in the watch's plane, this far along the forearm
 /// (in watch widths) so it looks as if it slides out of the watch.
 pub const SLIDE_OUT: f32 = 1.05;
-const WATCH_SCALE: f32 = 0.115;
 
 /// Tracker calibration panel next to the watch; toggled by a button on the watch
 pub fn create_trackers(app: &mut AppState) -> anyhow::Result<OverlayWindowConfig> {

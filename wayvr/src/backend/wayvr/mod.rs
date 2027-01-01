@@ -14,13 +14,14 @@ use glam::{DVec2, Vec2};
 use slotmap::{DenseSlotMap, SecondaryMap};
 use smallvec::SmallVec;
 use smithay::{
+    backend::input::Keycode,
     desktop::PopupManager,
     input::{SeatState, keyboard::XkbConfig, pointer::CursorImageStatus},
     output::{Mode, Output},
     reexports::{
         wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager as kde_decoration,
         wayland_server::{
-            self,
+            self, Resource,
             backend::ClientId,
             protocol::{wl_buffer, wl_surface::WlSurface},
         },
@@ -126,13 +127,30 @@ pub struct ExternalProcessRequest {
 #[derive(Clone)]
 pub enum WayVRTask {
     NewToplevel(ClientId, ToplevelSurface),
-    DropToplevel(ClientId, ToplevelSurface),
+    DropToplevel(ToplevelSurface),
     MinimizeRequest(ClientId, ToplevelSurface),
     TitleChange(ClientId, ToplevelSurface),
     VisibilityChange(window::WindowHandle, bool),
     NewExternalProcess(ExternalProcessRequest),
     ProcessTerminationRequest(process::ProcessHandle, KillSignal),
     CloseWindowRequest(window::WindowHandle),
+}
+
+/// The last press, while its release has not come yet
+#[derive(Clone)]
+struct PendingRelease {
+    index: MouseIndex,
+    pos: Vec2,
+    target: PointerFocusTarget,
+    hover_window: window::WindowHandle,
+    freeze_until: Instant,
+}
+
+impl PendingRelease {
+    /// A release this soon after the press belongs to the same spot, however the hand shook
+    fn is_click(&self, index: MouseIndex, now: Instant) -> bool {
+        self.index == index && self.freeze_until > now
+    }
 }
 
 pub struct WvrServerState {
@@ -143,6 +161,7 @@ pub struct WvrServerState {
     ticks: u64,
     cur_modifiers: u8,
     mouse_freeze: Instant,
+    pending_release: Option<PendingRelease>,
     window_to_overlay: HashMap<window::WindowHandle, OverlayID>,
     overlay_to_window: SecondaryMap<OverlayID, window::WindowHandle>,
     process_overlays: HashMap<process::ProcessHandle, Vec<OverlayID>>,
@@ -159,6 +178,7 @@ pub enum MouseIndex {
     Right,
 }
 
+#[derive(Clone)]
 pub enum PointerFocusTarget {
     Surface { surface: WlSurface, origin: Vec2 },
     Toplevel,
@@ -301,6 +321,7 @@ impl WvrServerState {
             tasks,
             cur_modifiers: 0,
             mouse_freeze: Instant::now(),
+            pending_release: None,
             window_to_overlay: HashMap::new(),
             overlay_to_window: SecondaryMap::new(),
             process_overlays: HashMap::new(),
@@ -381,6 +402,9 @@ impl WvrServerState {
                     tasks.push(TickTask::NewExternalProcess(req));
                 }
                 WayVRTask::NewToplevel(client_id, toplevel) => {
+                    if !toplevel.alive() {
+                        continue;
+                    }
                     let toplevel = Rc::new(toplevel);
 
                     // Attach newly created toplevel surfaces to displays
@@ -523,6 +547,12 @@ impl WvrServerState {
                             OverlaySelector::Nothing,
                             spawn_pos,
                             Box::new(move |app: &mut AppState| {
+                                // the window may be gone by now
+                                let win =
+                                    app.wvr_server.as_ref()?.wm.windows.get(window_handle)?;
+                                if !win.toplevel.alive() {
+                                    return None;
+                                }
                                 create_wl_window_overlay(
                                     title,
                                     app,
@@ -538,47 +568,14 @@ impl WvrServerState {
                         )));
                     }
                 }
-                WayVRTask::DropToplevel(client_id, toplevel) => {
-                    for client in &wvr_server.manager.clients {
-                        if client.client.id() != client_id {
-                            continue;
-                        }
-
-                        let Some(window_handle) = wvr_server.wm.find_window_handle(&toplevel)
-                        else {
-                            log::warn!("DropToplevel: Couldn't find matching window handle");
-                            continue;
-                        };
-
-                        let process_handle = wvr_server
-                            .wm
-                            .windows
-                            .get(window_handle)
-                            .map(|window| window.process);
-
-                        if let Some(oid) = wvr_server.window_to_overlay.remove(&window_handle) {
-                            app.tasks.enqueue(TaskType::Overlay(OverlayTask::Drop(
-                                OverlaySelector::Id(oid),
-                            )));
-                            wvr_server.overlay_to_window.remove(oid);
-
-                            if let Some(process_handle) = process_handle.as_ref() {
-                                let empty = if let Some(overlays) =
-                                    wvr_server.process_overlays.get_mut(process_handle)
-                                {
-                                    overlays.retain(|other| *other != oid);
-                                    overlays.is_empty()
-                                } else {
-                                    false
-                                };
-
-                                if empty {
-                                    wvr_server.process_overlays.remove(process_handle);
-                                }
-                            }
-                        }
-
-                        wvr_server.wm.remove_window(window_handle);
+                WayVRTask::DropToplevel(toplevel) => {
+                    // by the xdg_toplevel: an app can use the same wl_surface for its next window
+                    let handle = wvr_server.wm.windows.iter().find_map(|(handle, win)| {
+                        (win.toplevel.xdg_toplevel().id() == toplevel.xdg_toplevel().id())
+                            .then_some(handle)
+                    });
+                    if let Some(handle) = handle {
+                        wvr_server.remove_window(&mut app.tasks, handle);
                     }
                 }
                 WayVRTask::VisibilityChange(window_handle, visible) => {
@@ -676,6 +673,7 @@ impl WvrServerState {
         }
 
         wvr_server.manager.tick_wayland(&mut wvr_server.processes)?;
+        wvr_server.cleanup_dead_windows(&mut app.tasks);
 
         if wvr_server.ticks.is_multiple_of(200) {
             wvr_server.manager.cleanup_clients();
@@ -737,28 +735,49 @@ impl WvrServerState {
             .copied()
     }
 
-    pub fn process_removed(&mut self, tasks: &mut TaskContainer, process: process::ProcessHandle) {
-        let mut to_remove = vec![];
+    fn remove_window(&mut self, tasks: &mut TaskContainer, handle: window::WindowHandle) {
+        let Some(win) = self.wm.windows.remove(handle) else {
+            return;
+        };
 
-        for (hnd, win) in &self.wm.windows {
-            if win.process != process {
-                continue;
+        if let Some(oid) = self.window_to_overlay.remove(&handle) {
+            tasks.enqueue(TaskType::Overlay(OverlayTask::Drop(OverlaySelector::Id(
+                oid,
+            ))));
+            self.overlay_to_window.remove(oid);
+
+            // An empty list stays until the process ends: it tells `launch::process_ended` that
+            // the program did show a window.
+            if let Some(overlays) = self.process_overlays.get_mut(&win.process) {
+                overlays.retain(|other| *other != oid);
             }
-
-            if let Some(oid) = self.window_to_overlay.get(&hnd).copied() {
-                tasks.enqueue(TaskType::Overlay(OverlayTask::Drop(OverlaySelector::Id(
-                    oid,
-                ))));
-
-                self.overlay_to_window.remove(oid);
-                self.window_to_overlay.remove(&hnd);
-            }
-
-            to_remove.push(hnd);
         }
+    }
 
-        for hnd in &to_remove {
-            self.wm.windows.remove(*hnd);
+    fn cleanup_dead_windows(&mut self, tasks: &mut TaskContainer) {
+        let dead: SmallVec<[window::WindowHandle; 4]> = self
+            .wm
+            .windows
+            .iter()
+            .filter_map(|(handle, win)| (!win.toplevel.alive()).then_some(handle))
+            .collect();
+
+        for handle in dead {
+            log::debug!("Removing dead WayVR toplevel {handle:?}");
+            self.remove_window(tasks, handle);
+        }
+    }
+
+    pub fn process_removed(&mut self, tasks: &mut TaskContainer, process: process::ProcessHandle) {
+        let to_remove: SmallVec<[window::WindowHandle; 4]> = self
+            .wm
+            .windows
+            .iter()
+            .filter_map(|(handle, win)| (win.process == process).then_some(handle))
+            .collect();
+
+        for handle in to_remove {
+            self.remove_window(tasks, handle);
         }
 
         self.process_overlays.remove(&process);
@@ -982,6 +1001,14 @@ impl WvrServerState {
                     }
                     input_capture::KeyCombo::SwitchApp => {
                         if pressed {
+                            // its real release comes when the focus may be somewhere else
+                            let pressed_keys = self.manager.seat_keyboard.pressed_keys();
+                            for vk in [hid::VirtualKey::LSuper, hid::VirtualKey::RSuper] {
+                                hid_wrapper.inner.send_key(vk, false);
+                                if pressed_keys.contains(&Keycode::new(vk as u32)) {
+                                    self.manager.send_key(vk as u32, false);
+                                }
+                            }
                             input_state.picking_focus = super::input::FocusPickState::Aiming;
                             tasks.enqueue(TaskType::Overlay(OverlayTask::Modify(
                                 OverlaySelector::Name(ALTTAB_HELP_NAME.clone()),
@@ -1092,7 +1119,8 @@ impl WvrServerState {
         pressed: bool,
     ) -> (Option<(WlSurface, Vec2)>, Option<WlSurface>) {
         match target {
-            PointerFocusTarget::Surface { surface, origin } => (Some((surface, origin)), None),
+            // (the release of an old press may still name a surface that is gone)
+            PointerFocusTarget::Surface { surface, origin } => (surface.is_alive().then_some((surface, origin)), None),
             PointerFocusTarget::Toplevel => {
                 let surface = self
                     .wm
@@ -1182,18 +1210,47 @@ impl WvrServerState {
 
     pub fn send_mouse_button(
         &mut self,
-        target: PointerFocusTarget,
-        global_pos: Vec2,
-        hover_window: window::WindowHandle,
+        mut target: PointerFocusTarget,
+        mut global_pos: Vec2,
+        mut hover_window: window::WindowHandle,
         index: MouseIndex,
         pressed: bool,
         click_freeze: i32,
     ) {
-        if pressed {
-            self.mouse_freeze = Instant::now() + Duration::from_millis(click_freeze.max(0) as u64);
+        let now = Instant::now();
+
+        if !pressed
+            && let Some(press) = self.pending_release.take_if(|p| p.index == index)
+            && press.is_click(index, now)
+        {
+            target = press.target;
+            global_pos = press.pos;
+            hover_window = press.hover_window;
         }
 
-        let (focus, focus_keyboard) = self.get_mouse_focus(target, hover_window, pressed);
+        let (focus, focus_keyboard) =
+            self.get_mouse_focus(target.clone(), hover_window, pressed);
+
+        if pressed {
+            // the second press of a double click goes where the first one went,
+            // unless something else (a menu) has opened there
+            if self.mouse_freeze > now
+                && let Some(mouse) = self.wm.mouse.filter(|m| m.hover_window == hover_window)
+                && self.manager.seat_pointer.current_focus().as_ref()
+                    == focus.as_ref().map(|(surface, _)| surface)
+            {
+                global_pos = mouse.pos.as_vec2();
+            }
+
+            self.mouse_freeze = now + Duration::from_millis(click_freeze.max(0) as u64);
+            self.pending_release = Some(PendingRelease {
+                index,
+                pos: global_pos,
+                target,
+                hover_window,
+                freeze_until: self.mouse_freeze,
+            });
+        }
 
         if focus_keyboard.is_some() {
             self.manager.seat_keyboard.set_focus(
@@ -1215,6 +1272,34 @@ impl WvrServerState {
             pos: global_pos,
         });
         self.manager.send_pointer_button(index, pressed);
+    }
+
+    /// Finishes a press whose release happened outside of the app's own area: a click goes to the
+    /// spot of the press, a drag ends where the app saw the pointer last (otherwise the app would
+    /// think that the button is still held). False when there is no such press.
+    pub fn send_pending_release(&mut self, index: MouseIndex, click_freeze: i32) -> bool {
+        let Some(press) = self.pending_release.take_if(|p| p.index == index) else {
+            return false;
+        };
+        let pos = match self.wm.mouse {
+            Some(mouse)
+                if mouse.hover_window == press.hover_window
+                    && !press.is_click(index, Instant::now()) =>
+            {
+                mouse.pos.as_vec2()
+            }
+            _ => press.pos,
+        };
+
+        self.send_mouse_button(
+            press.target,
+            pos,
+            press.hover_window,
+            index,
+            false,
+            click_freeze,
+        );
+        true
     }
 
     pub fn send_mouse_scroll(
@@ -1432,5 +1517,27 @@ impl SurfaceBufWithImage {
             .data_map
             .get::<SurfaceBufWithImageContainer>()
             .map(|x| x.inner.borrow().clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_soon_after_the_press_is_a_click() {
+        let pressed_at = Instant::now();
+        let press = PendingRelease {
+            index: MouseIndex::Left,
+            pos: Vec2::ZERO,
+            target: PointerFocusTarget::None,
+            hover_window: window::WindowHandle::default(),
+            freeze_until: pressed_at + Duration::from_millis(300),
+        };
+
+        assert!(press.is_click(MouseIndex::Left, pressed_at + Duration::from_millis(100)));
+        assert!(!press.is_click(MouseIndex::Right, pressed_at + Duration::from_millis(100)));
+        // a drag ends where the pointer is
+        assert!(!press.is_click(MouseIndex::Left, pressed_at + Duration::from_millis(300)));
     }
 }

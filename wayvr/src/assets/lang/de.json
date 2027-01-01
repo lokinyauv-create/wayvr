@@ -50,7 +50,9 @@
 		"POS_STATIC": "Statisch: Nicht Teil eines Sets, kein Recenter.",
 		"POSITIONING": "Positionierung",
 		"RESIZE_PRESS_AND_DRAG": "Größe ändern (drücken & ziehen)",
-		"RESIZE_CORNER": "Zum Vergrößern ziehen"
+		"RESIZE_CORNER": "Zum Vergrößern ziehen",
+		"ALIGN_TO_HMD_HELP": "Wenn das Fenster erscheint, dreht es sich zu dir",
+		"BLOCK_INPUT_HELP": "Solange du auf dieses Fenster zeigst, gelangen Tastendrücke nicht ins Spiel"
 	},
 	"DEFINITIONS": {
 		"ANCHORED": "Verankert",
@@ -177,5 +179,34 @@
 		"SELECT_SCREEN_CAST_FOR": "Screen-Cast für Display {DISPLAY} auswählen",
 		"CANNOT_CAPTURE_KBD_MOUSE": "Tastatur/Maus-Erfassung konnte nicht initialisiert werden!\nPrüfe, ob dein Benutzer in der Gruppe 'input' ist.",
 		"WE_ARE_GRABBING": "WayVR steuert jetzt deine Tastatur und Maus!\nDrücke Super+Z, um die Steuerung freizugeben."
+	},
+	"HAND_FRAME": {
+		"TITLE": "Handrahmen",
+		"FOLDER": "Handrahmen",
+		"HOW": "Halte beide Griffe gedrückt und forme mit den Händen einen Bilderrahmen. Rechter Trigger: aufnehmen",
+		"PHOTO": "Foto",
+		"TRANSLATE": "Übersetzung",
+		"CODE": "QR-Code",
+		"HINT_SHOOT": "Rechter Trigger: aufnehmen",
+		"HINT_MODE": "Linker Trigger: anderer Modus",
+		"HINT_SIZE": "Rechter Stick: Größe des Rahmens",
+		"COPY": "Kopieren",
+		"COPIED": "Kopiert ✓",
+		"DO_TRANSLATE": "Übersetzen",
+		"OPEN": "Öffnen",
+		"TRASH": "In den Papierkorb",
+		"CLOSE": "Schließen",
+		"CLOSE_HINT": "Gedrückt halten: alle Karten schließen",
+		"WAIT": "Text wird gelesen und übersetzt…",
+		"NO_CODE": "Kein QR-Code zu sehen. Versuche es näher oder gerader",
+		"NO_TRANSLATION": "Übersetzung fehlgeschlagen. Vielleicht schläft der Helfer",
+		"OPENED": "Auf dem Monitor geöffnet",
+		"NO_PICTURE": "Aufnahme fehlgeschlagen",
+		"NOT_SUPPORTED": "Keine Aufnahme möglich: keine Verbindung zu Monado oder SteamVR",
+		"OUT_OF_VIEW": "Der Rahmen ist außerhalb des Sichtfelds. Halte die Hände vor die Augen",
+		"NOT_SAVED": "Das Foto konnte nicht gespeichert werden",
+		"NOT_COPIED": "Kopieren fehlgeschlagen",
+		"NOT_TRASHED": "Das Foto konnte nicht in den Papierkorb verschoben werden",
+		"NOT_OPENED": "Der Link konnte nicht geöffnet werden"
 	}
 }

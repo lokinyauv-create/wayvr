@@ -152,6 +152,11 @@ fn ensure_stable_app_id() {
     if cg.contains("app-dev.lokinya.WayVR") {
         return;
     }
+    // without the user's own systemd the command below would end at once and WayVR would never start
+    let systemd = std::env::var_os("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("systemd/private"));
+    if !systemd.is_some_and(|socket| socket.exists()) {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else { return };
     let unit = format!("app-dev.lokinya.WayVR-{}.scope", std::process::id());
     let err = std::process::Command::new("systemd-run")
@@ -201,6 +206,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut used_backend = None;
     auto_run(args, &mut used_backend);
+    // the settings are written on a background thread
+    config_io::flush();
 
     if RESTART.load(Ordering::Relaxed) {
         log::warn!("Restarting...");

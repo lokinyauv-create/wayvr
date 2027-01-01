@@ -161,6 +161,14 @@ impl AppState {
         )?;
 
         audio_sample_player.register_sample(
+            "shutter",
+            audio::AudioSample::from_mp3(&audio::AudioSample::bytes_from_config_or_default(
+                "sound/shutter.mp3",
+                include_bytes!("res/shutter.mp3"),
+            ))?,
+        )?;
+
+        audio_sample_player.register_sample(
             "input_grab",
             audio::AudioSample::from_mp3(&audio::AudioSample::bytes_from_config_or_default(
                 "sound/wvr_input_capture_grabbed.mp3",
@@ -365,7 +373,7 @@ fn get_pw_token_path() -> PathBuf {
 pub fn save_pw_token_config(tokens: PwTokenMap) -> anyhow::Result<()> {
     let conf = TokenConf { pw_tokens: tokens };
     let yaml = serde_yaml::to_string(&conf)?;
-    std::fs::write(get_pw_token_path(), yaml)?;
+    config_io::write_later(get_pw_token_path(), yaml);
     Ok(())
 }
 
@@ -391,6 +399,6 @@ pub fn load_playspace_state() -> anyhow::Result<PlayspaceState> {
 
 pub fn save_playspace_state(state: &PlayspaceState) -> anyhow::Result<()> {
     let json = serde_json5::to_string(state)?;
-    std::fs::write(config_io::get_config_file_path("playspace.json5"), json)?;
+    config_io::write_later(config_io::get_config_file_path("playspace.json5"), json);
     Ok(())
 }

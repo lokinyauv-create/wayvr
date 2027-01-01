@@ -313,6 +313,14 @@
 	"DOWNLOADING_FILE": "Downloading file...",
 	"FAILED_TO_LAUNCH_APPLICATION": "Failed to launch a application:",
 	"GAME_LAUNCHED": "Game launched",
+	"GAME_LAUNCHER": {
+		"ASK": "Let Steam ask",
+		"HOW_TO_START": "How to start this game (will be remembered)",
+		"IN_VR": "In VR",
+		"IN_VR_OPENXR": "In VR (OpenXR)",
+		"NORMAL": "Normally",
+		"ON_DESKTOP": "On the desktop, no VR"
+	},
 	"GAME_LIST": {
 		"NO_GAMES_FOUND": "No games found",
 		"RUNNING_GAMES_LIST": "List of running games"

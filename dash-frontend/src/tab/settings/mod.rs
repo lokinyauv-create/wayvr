@@ -17,7 +17,11 @@ use wgui::{
 	},
 	windowing::context_menu::{self, Blueprint, ContextMenu, TickResult},
 };
-use wlx_common::{config::GeneralConfig, dash_interface::ConfigChangeKind};
+use wlx_common::{
+	config::GeneralConfig,
+	dash_interface::ConfigChangeKind,
+	hand_frame::{AimEye, PoseCare},
+};
 
 use crate::{
 	frontend::{Frontend, FrontendTask, FrontendTasks},
@@ -37,12 +41,15 @@ mod tab_watch_buttons;
 mod tab_room;
 mod tab_watch_look;
 mod tab_topbar;
+mod tab_hand_frame;
 
 #[derive(Clone)]
 pub(crate) enum Task {
 	OpenContextMenu(Vec2, Vec<context_menu::Cell>),
 	UpdateBool(SettingType, bool),
 	UpdateFloat(SettingType, f32),
+	/// Forget the place where the watch was hung by hand
+	WatchBackToWrist,
 }
 
 struct SettingsMountParams<'a, 'b> {
@@ -111,6 +118,8 @@ impl<T> TabSettings<T> {
 		tab_watch_look::mount(&mut mp, root)?;
 		let topbar = tab_topbar::State::mount(&mut mp, root)?;
 		let room = tab_room::State::mount(&mut mp, root)?;
+		// (a new category goes last: which ones are open is remembered by their position)
+		tab_hand_frame::mount(&mut mp, root)?;
 		fold::make_folders(mp.layout, mp.parser_state, mp.doc_params, root, true)?;
 
 		Ok(Self {
@@ -227,6 +236,10 @@ impl<T> TabSettings<T> {
 					*setting.mut_f32(config) = n;
 					changed = Some(ConfigChangeKind::OverlayConfig);
 				}
+				Task::WatchBackToWrist => {
+					frontend.interface.general_config(data).watch_place = None;
+					changed = Some(ConfigChangeKind::OverlayConfig);
+				}
 				Task::OpenContextMenu(position, cells) => {
 					self.context_menu.open(context_menu::OpenParams {
 						on_custom_attribs: None,
@@ -282,6 +295,11 @@ pub(crate) enum SettingType {
 	EcoMode,
 	GrabAntiSlip,
 	GrabSensitivity,
+	HandFrame,
+	HandFrameCare,
+	HandFrameCopy,
+	HandFrameEye,
+	HandFrameScale,
 	HapticsEnabled,
 	HapticsStrength,
 	HideGrabHelp,
@@ -300,6 +318,7 @@ pub(crate) enum SettingType {
 	WatchTilt,
 	WatchOpacity,
 	WatchAutohide,
+	WatchLocked,
 	ScrollLeftStick,
 	UiAnimationSpeed,
 	UiGradientIntensity,
@@ -317,7 +336,10 @@ impl SettingType {
 			Self::WatchRight => &mut config.watch_right_hand,
 			Self::WatchInner => &mut config.watch_inner_side,
 			Self::WatchAutohide => &mut config.watch_autohide,
+			Self::WatchLocked => &mut config.watch_locked,
 			Self::ScrollLeftStick => &mut config.scroll_with_left_stick,
+			Self::HandFrame => &mut config.hand_frame,
+			Self::HandFrameCopy => &mut config.hand_frame_copy,
 			Self::HapticsEnabled => &mut config.haptics_enabled,
 			Self::HideGrabHelp => &mut config.hide_grab_help,
 			Self::OpaqueBackground => &mut config.opaque_background,
@@ -332,6 +354,7 @@ impl SettingType {
 			Self::DefaultOverlayScale => &mut config.default_overlay_scale,
 			Self::GrabForce => &mut config.grab_force,
 			Self::GrabSensitivity => &mut config.grab_sensitivity,
+			Self::HandFrameScale => &mut config.hand_frame_scale,
 			Self::HapticsStrength => &mut config.haptics_strength,
 			Self::OverlaySmoothing => &mut config.overlay_smoothing,
 			Self::WatchScale => &mut config.watch_scale,
@@ -353,6 +376,8 @@ impl SettingType {
 			Self::Language => {
 				config.language = Some(wlx_common::locale::Language::from_str(value).expect("Invalid enum value!"))
 			}
+			Self::HandFrameEye => config.hand_frame_eye = AimEye::from_str(value).expect("Invalid enum value!"),
+			Self::HandFrameCare => config.hand_frame_care = PoseCare::from_str(value).expect("Invalid enum value!"),
 			_ => panic!("Requested enum for non-enum SettingType"),
 		}
 	}
@@ -363,6 +388,8 @@ impl SettingType {
 				Some(lang) => Self::get_enum_title_inner(*lang),
 				None => Translation::from_translation_key("APP_SETTINGS.OPTION.AUTO"),
 			},
+			Self::HandFrameEye => Self::get_enum_title_inner(config.hand_frame_eye),
+			Self::HandFrameCare => Self::get_enum_title_inner(config.hand_frame_care),
 			_ => panic!("Requested enum for non-enum SettingType"),
 		}
 	}
@@ -395,6 +422,11 @@ impl SettingType {
 			Self::DefaultOverlayScale => Ok("APP_SETTINGS.DEFAULT_OVERLAY_SCALE"),
 			Self::GrabForce => Err("Сила стиску для захоплення (дотик без тиску не бере): м'яко 0.03 … сильно 0.4"),
 			Self::GrabSensitivity => Err("Чутливість захоплення: легко 0.15 … міцно 0.95 (як у VRChat 0.70)"),
+			Self::HandFrame => Err("Рамка руками ввімкнена (вимкнено — працює лише після кнопки «Рамка» на годиннику)"),
+			Self::HandFrameCare => Err("Наскільки точно складати руки"),
+			Self::HandFrameCopy => Err("Кожне фото одразу копіювати, щоб вставити (Ctrl+V)"),
+			Self::HandFrameEye => Err("Яким оком ти дивишся крізь рамку"),
+			Self::HandFrameScale => Err("Розмір рамки (1.0 — кути точно в руках)"),
 			Self::EcoMode => Err("Режим економії: рідше оновлювати вікна, поки ти ні на що не наводиш промінь"),
 			Self::WatchScale => Err("Розмір годинника (1.0 = звичайний, 0.6–1.6)"),
 			Self::WatchRight => Err("Годинник на правому зап'ясті (вимкнено — на лівому)"),
@@ -405,6 +437,7 @@ impl SettingType {
 			Self::WatchTilt => Err("Нахил годинника, градуси"),
 			Self::WatchOpacity => Err("Яскравість годинника (0.2–1.0)"),
 			Self::WatchAutohide => Err("Годинник зникає, коли не дивишся на зап'ясток"),
+			Self::WatchLocked => Err("Годинник закріплено: рука його не зрушить (така сама кнопка є на годиннику)"),
 			Self::BlockOnClickOnly => Err("Гра не блокується, поки промінь лише наведений на вікно (ходьба лівим стіком працює); блок — від натискання"),
 			Self::ScrollLeftStick => Err("Лівий стік гортає вікна (вимкнено — лівий стік лишається грі для ходьби)"),
 			Self::AutoCapital => Err("Клавіатура: велика літера після . ! ? і пробілу"),

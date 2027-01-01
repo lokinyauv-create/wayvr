@@ -50,7 +50,9 @@
 		"POS_STATIC": "静态：不属于任何套装，不重新居中。",
 		"POSITIONING": "位置设定",
 		"RESIZE_PRESS_AND_DRAG": "调整大小（按住并拖动）",
-		"RESIZE_CORNER": "拖动以调整大小"
+		"RESIZE_CORNER": "拖动以调整大小",
+		"ALIGN_TO_HMD_HELP": "窗口出现时会转向你",
+		"BLOCK_INPUT_HELP": "指向此窗口时，按键不会传到游戏"
 	},
 	"DEFINITIONS": {
 		"ANCHORED": "同步移动",
@@ -177,5 +179,34 @@
 		"SELECT_SCREEN_CAST_FOR": "为显示器 {DISPLAY} 选择屏幕投射",
 		"CANNOT_CAPTURE_KBD_MOUSE": "无法初始化键盘/鼠标捕获！\n请检查您的用户是否在 'input' 组中。",
 		"WE_ARE_GRABBING": "WayVR 正在接管你的键盘和鼠标！\n按 Super+Z 释放。"
+	},
+	"HAND_FRAME": {
+		"TITLE": "手势相框",
+		"FOLDER": "手势相框",
+		"HOW": "握住两个手柄的握把，用双手比出一个相框。右扳机：拍照",
+		"PHOTO": "照片",
+		"TRANSLATE": "翻译",
+		"CODE": "二维码",
+		"HINT_SHOOT": "右扳机：拍照",
+		"HINT_MODE": "左扳机：切换模式",
+		"HINT_SIZE": "右摇杆：相框大小",
+		"COPY": "复制",
+		"COPIED": "已复制 ✓",
+		"DO_TRANSLATE": "翻译",
+		"OPEN": "打开",
+		"TRASH": "移到回收站",
+		"CLOSE": "关闭",
+		"CLOSE_HINT": "长按：关闭所有卡片",
+		"WAIT": "正在识别并翻译文字…",
+		"NO_CODE": "这里没有看到二维码。请靠近一些或摆正",
+		"NO_TRANSLATION": "无法翻译。助手可能正在休眠",
+		"OPENED": "已在显示器上打开",
+		"NO_PICTURE": "无法拍照",
+		"NOT_SUPPORTED": "无法拍照：未连接到 Monado 或 SteamVR",
+		"OUT_OF_VIEW": "相框不在视野内。请把双手举到眼前",
+		"NOT_SAVED": "无法保存照片",
+		"NOT_COPIED": "无法复制",
+		"NOT_TRASHED": "无法将照片移到回收站",
+		"NOT_OPENED": "无法打开链接"
 	}
 }

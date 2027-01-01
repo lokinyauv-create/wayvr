@@ -22,7 +22,7 @@ use vulkano::instance::InstanceCreateFlags;
 use wlx_capture::DrmFormat;
 
 use crate::shaders::{
-    frag_color, frag_grid, frag_screen, frag_simple, frag_sky, frag_srgb, vert_quad,
+    frag_camera, frag_color, frag_grid, frag_screen, frag_simple, frag_sky, frag_srgb, vert_quad,
 };
 
 #[cfg(feature = "openxr")]
@@ -81,6 +81,9 @@ impl WGfxExtras {
 
         let shader = frag_grid::load(gfx.device.clone())?;
         shaders.insert("frag_grid", shader);
+
+        let shader = frag_camera::load(gfx.device.clone())?;
+        shaders.insert("frag_camera", shader);
 
         let shader = frag_screen::load(gfx.device.clone())?;
         shaders.insert("frag_screen", shader);

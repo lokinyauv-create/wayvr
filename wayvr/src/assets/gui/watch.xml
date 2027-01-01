@@ -13,9 +13,16 @@
 
   <macro name="button_style" padding="8" border="2" round="8" align_items="center" justify_content="center" />
 
+  <!-- the two wide buttons under the clock -->
+  <macro name="control_style" height="34" width="50%" padding="4" gap="6" border="2" round="8"
+    flex_direction="row" align_items="center" justify_content="center" />
+
   <template name="Device">
     <rectangle macro="decorative_rect" padding_top="4" padding_bottom="4" align_items="center" gap="8">
       <sprite width="32" height="32" src_builtin="${src}" color="on_background" />
+      <div position="absolute" margin_top="-8" margin_left="-2">
+        <label _source="battery_set" _device="${idx}" size="16" weight="bold" color="primary" />
+      </div>
       <label _source="battery" _device="${idx}" size="24" weight="bold" _low_color="danger" _normal_color="primary" _charging_color="tertiary" />
     </rectangle>
   </template>
@@ -109,12 +116,26 @@
         <Tracker idx="3" />
       </div>
 
-      <!-- All other elements inside the container -->
-      <div flex_direction="column" gap="8" min_width="300" max_width="410">
-        <!-- Clock, date and frame rate -->
-        <rectangle macro="decorative_rect" flex_direction="row" justify_content="center">
+      <!-- All other elements inside the container. The same width with and without the button grid -->
+      <div flex_direction="column" gap="8" width="402">
+        <!-- Clock, date and frame rate. The top edge of this box never moves (see FixedScale in
+             overlays/watch.rs): what is above grows up, what is below folds away downwards -->
+        <rectangle id="clock_box" macro="decorative_rect" flex_direction="column" align_items="center" gap="6" width="100%">
           <div id="clock_root">
             <Clock />
+          </div>
+          <!-- What the watch itself does: stays in its place, hides its buttons -->
+          <div flex_direction="row" gap="6" width="100%">
+            <Button id="btn_watch_lock" macro="control_style" tooltip_side="bottom" _press="::WatchLockToggle"
+              tooltip_str="Закріпити годинник, щоб він не зсувався. Ще раз — відкріпити">
+              <sprite id="ico_watch_unlocked" width="20" height="20" src_builtin="@/edit/lock_open.svg" />
+              <sprite id="ico_watch_locked" width="20" height="20" src_builtin="@/edit/lock.svg" display="none" />
+              <label id="lbl_watch_lock" text="Закріпити" size="14" weight="bold" />
+            </Button>
+            <Button id="btn_toggle_buttons" macro="control_style" tooltip_side="bottom" _press="::WatchButtonsToggle"
+              tooltip_str="Сховати або показати кнопки годинника">
+              <label id="lbl_toggle_buttons" text="Сховати кнопки ▲" size="14" weight="bold" />
+            </Button>
           </div>
         </rectangle>
 

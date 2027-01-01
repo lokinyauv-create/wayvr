@@ -377,6 +377,24 @@ pub(super) fn setup_custom_button<S: 'static>(
                             return Ok(EventResult::Pass);
                         }
 
+                        // the tracker and walking panels slide out at the same place: one at a time
+                        let other = match &*arg {
+                            "trackers" => Some("stridewalk"),
+                            "stridewalk" => Some("trackers"),
+                            _ => None,
+                        };
+                        if let Some(other) = other {
+                            app.tasks
+                                .enqueue(TaskType::Overlay(OverlayTask::ToggleOverlay(
+                                    OverlaySelector::Name(other.into()),
+                                    ToggleMode::EnsureOff,
+                                )));
+                        }
+                        if &*arg == crate::overlays::room_menu::ROOM_MENU_NAME {
+                            // it may stand open somewhere behind her: then it is called, not hidden
+                            crate::overlays::room_menu::call();
+                            return Ok(EventResult::Consumed);
+                        }
                         app.tasks
                             .enqueue(TaskType::Overlay(OverlayTask::ToggleOverlay(
                                 OverlaySelector::Name(arg.clone()),
@@ -428,6 +446,46 @@ pub(super) fn setup_custom_button<S: 'static>(
                         }
 
                         super::trackers::send(&arg);
+                        Ok(EventResult::Consumed)
+                    })
+                }
+                "::StrideCmd" => {
+                    let arg: Arc<str> = args.collect::<Vec<_>>().join(" ").into();
+                    if arg.is_empty() {
+                        log_cmd_missing_arg(parser_state, TAG, name, command);
+                        return;
+                    }
+
+                    // switches light up while their feature is on
+                    type Lit = Box<dyn Fn(&super::stridewalk::StrideStatus) -> bool>;
+                    let lit: Option<Lit> = match &*arg {
+                        "toggle enabled" => Some(Box::new(|s| s.enabled)),
+                        "toggle room" => Some(Box::new(|s| s.room)),
+                        "toggle rec" => Some(Box::new(|s| s.recording)),
+                        "toggle jump" => Some(Box::new(|s| s.jump)),
+                        _ => None,
+                    };
+                    if let Some(lit) = lit {
+                        layout.add_event_listener::<AppState, S>(
+                            attribs.widget_id,
+                            EventListenerKind::InternalStateChange,
+                            Box::new({
+                                let button = button.clone();
+                                move |common, _, _, _| {
+                                    let on = super::stridewalk::status().is_some_and(|s| lit(&s));
+                                    button.set_sticky_state(common, on);
+                                    Ok(EventResult::Pass)
+                                }
+                            }),
+                        );
+                    }
+
+                    Box::new(move |_common, data, app, _| {
+                        if !test_button(data) || !test_duration(&button, app) {
+                            return Ok(EventResult::Pass);
+                        }
+
+                        super::stridewalk::send(&arg);
                         Ok(EventResult::Consumed)
                     })
                 }
@@ -699,6 +757,20 @@ pub(super) fn setup_custom_button<S: 'static>(
                         Ok(EventResult::Consumed)
                     })
                 }
+                "::WatchButtonsToggle" => Box::new(move |_common, data, app, _| {
+                    if !test_button(data) || !test_duration(&button, app) {
+                        return Ok(EventResult::Pass);
+                    }
+                    crate::overlays::watch::toggle_buttons(app);
+                    Ok(EventResult::Consumed)
+                }),
+                "::WatchLockToggle" => Box::new(move |_common, data, app, _| {
+                    if !test_button(data) || !test_duration(&button, app) {
+                        return Ok(EventResult::Pass);
+                    }
+                    crate::overlays::watch::toggle_lock(app);
+                    Ok(EventResult::Consumed)
+                }),
                 "::RoomToggle" => Box::new(move |_common, data, app, _| {
                     if !test_button(data) || !test_duration(&button, app) {
                         return Ok(EventResult::Pass);
@@ -813,6 +885,13 @@ pub(super) fn setup_custom_button<S: 'static>(
                         Ok(EventResult::Consumed)
                     })
                 }
+                "::HandFrame" => Box::new(move |_common, data, app, _| {
+                    if !test_button(data) || !test_duration(&button, app) {
+                        return Ok(EventResult::Pass);
+                    }
+                    crate::overlays::hand_frame::toggle_easy(app);
+                    Ok(EventResult::Consumed)
+                }),
                 "::ClipClear" => Box::new(move |_common, data, app, _| {
                     if !test_button(data) || !test_duration(&button, app) {
                         return Ok(EventResult::Pass);
@@ -837,6 +916,16 @@ pub(super) fn setup_custom_button<S: 'static>(
                             return Ok(EventResult::Pass);
                         }
                         crate::overlays::keyboard::clip::edit_key(app, &what);
+                        Ok(EventResult::Consumed)
+                    })
+                }
+                "::RoomMenu" => {
+                    let word = args.next().unwrap_or_default().to_string();
+                    Box::new(move |_common, data, app, _| {
+                        if !test_button(data) || !test_duration(&button, app) {
+                            return Ok(EventResult::Pass);
+                        }
+                        crate::overlays::room_menu::command(&word);
                         Ok(EventResult::Consumed)
                     })
                 }

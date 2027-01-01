@@ -62,6 +62,23 @@ pub fn gaze_frame(hmd: Affine3A) -> Affine3A {
     Affine3A::from_cols(x, y, z, hmd.translation)
 }
 
+/// She hid a window and shows it again: may it simply stay where it was? Yes, unless she walked away from
+/// there or it would now be behind her back (then it has to come to her).
+pub fn still_there(head_then: &Affine3A, head_now: &Affine3A, window: &Affine3A) -> bool {
+    const WALKED_AWAY: f32 = 1.2;
+    const BEHIND_DEG: f32 = 100.0;
+
+    // how far from "straight ahead" the window is, 0..180 degrees
+    let aside = |head: &Affine3A| {
+        let to_window = (window.translation - head.translation).normalize_or_zero();
+        let ahead = -yaw_frame(*head).z_axis;
+        ahead.dot(to_window).clamp(-1.0, 1.0).acos().to_degrees()
+    };
+    let now = aside(head_now);
+    (head_now.translation - head_then.translation).length() < WALKED_AWAY
+        && (now < BEHIND_DEG || now < aside(head_then) + 30.0)
+}
+
 pub fn snap_upright(transform: Affine3A, up_dir: Vec3A) -> Affine3A {
     if transform.x_axis.dot(up_dir).abs() < 0.2 {
         let scale = scalar_scale(&transform);
@@ -138,6 +155,30 @@ mod tests {
         assert!(((-a.z_axis).y - 25f32.to_radians().sin()).abs() < 1e-4);
         // and it differs from the level frame
         assert!(!close(&a, &yaw_frame(head(40.0, 25.0, 0.0))));
+    }
+
+    #[test]
+    fn a_hidden_window_comes_back_to_its_place_unless_she_left() {
+        // the monitor is 2 m in front of the desk; she looks down-left at the watch to press the button
+        let desk = head(0.0, 0.0, 0.0);
+        let at_watch = head(50.0, -45.0, 10.0);
+        let monitor = Affine3A::from_translation(glam::Vec3::new(1.0, 1.6, 0.0));
+        assert!(still_there(&desk, &desk, &monitor));
+        assert!(still_there(&desk, &at_watch, &monitor));
+        assert!(still_there(&at_watch, &at_watch, &monitor));
+
+        // turned her back to it, or walked to the other side of the room
+        assert!(!still_there(&desk, &head(180.0, 0.0, 0.0), &monitor));
+        let mut away = desk;
+        away.translation.x += 2.0;
+        assert!(!still_there(&desk, &away, &monitor));
+
+        // a second monitor that was at her side (or behind) all the time stays there
+        let aside = Affine3A::from_translation(glam::Vec3::new(3.0, 1.6, 2.5));
+        assert!(still_there(&at_watch, &at_watch, &aside));
+        assert!(still_there(&desk, &head(15.0, 0.0, 0.0), &aside));
+        // broken numbers do not lose the window
+        assert!(!still_there(&desk, &Affine3A::from_translation(glam::Vec3::NAN), &monitor));
     }
 
     #[test]

@@ -50,7 +50,9 @@
 		"POS_STATIC": "Stacjonarny: Poza jakimkolwiek zestawem, brak recentrowania.",
 		"POSITIONING": "Pozycjonowanie",
 		"RESIZE_PRESS_AND_DRAG": "Zmień rozmiar (naciśnij i przeciągnij)",
-		"RESIZE_CORNER": "Przeciągnij, aby zmienić rozmiar"
+		"RESIZE_CORNER": "Przeciągnij, aby zmienić rozmiar",
+		"ALIGN_TO_HMD_HELP": "Gdy okno się pojawia, obraca się w twoją stronę",
+		"BLOCK_INPUT_HELP": "Gdy wskazujesz to okno, naciśnięcia nie trafiają do gry"
 	},
 	"DEFINITIONS": {
 		"ANCHORED": "Przytwierdzone",
@@ -177,5 +179,34 @@
 		"SELECT_SCREEN_CAST_FOR": "Wybierz przesyłanie ekranu dla wyświetlacza {DISPLAY}",
 		"CANNOT_CAPTURE_KBD_MOUSE": "Nie można zainicjować przechwytywania klawiatury/myszy!\nSprawdź, czy Twój użytkownik należy do grupy 'input'.",
 		"WE_ARE_GRABBING": "WayVR przejął kontrolę nad klawiaturą i myszą!\nNaciśnij Super+Z, aby zwolnić."
+	},
+	"HAND_FRAME": {
+		"TITLE": "Ramka z dłoni",
+		"FOLDER": "Ramka z dłoni",
+		"HOW": "Ściśnij oba kontrolery i zrób z dłoni ramkę. Prawy spust: zrób zdjęcie",
+		"PHOTO": "Zdjęcie",
+		"TRANSLATE": "Tłumaczenie",
+		"CODE": "Kod QR",
+		"HINT_SHOOT": "Prawy spust: zrób zdjęcie",
+		"HINT_MODE": "Lewy spust: inny tryb",
+		"HINT_SIZE": "Prawa gałka: rozmiar ramki",
+		"COPY": "Kopiuj",
+		"COPIED": "Skopiowano ✓",
+		"DO_TRANSLATE": "Przetłumacz",
+		"OPEN": "Otwórz",
+		"TRASH": "Do kosza",
+		"CLOSE": "Zamknij",
+		"CLOSE_HINT": "Przytrzymaj: zamknij wszystkie karty",
+		"WAIT": "Czytam i tłumaczę tekst…",
+		"NO_CODE": "Nie widać tu kodu QR. Spróbuj bliżej lub prościej",
+		"NO_TRANSLATION": "Nie udało się przetłumaczyć. Być może pomocnik śpi",
+		"OPENED": "Otwarto na monitorze",
+		"NO_PICTURE": "Nie udało się zrobić zdjęcia",
+		"NOT_SUPPORTED": "Nie można tu zrobić zdjęcia: brak połączenia z Monado lub SteamVR",
+		"OUT_OF_VIEW": "Ramka jest poza polem widzenia. Trzymaj dłonie przed oczami",
+		"NOT_SAVED": "Nie udało się zapisać zdjęcia",
+		"NOT_COPIED": "Nie udało się skopiować",
+		"NOT_TRASHED": "Nie udało się przenieść zdjęcia do kosza",
+		"NOT_OPENED": "Nie udało się otworzyć linku"
 	}
 }

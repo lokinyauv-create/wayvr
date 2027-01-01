@@ -463,6 +463,7 @@ impl WidgetState {
 
 		let thickness = 6.0;
 		let margin = 6.0;
+		let min_length = 8.0; // the handle of a very long list must stay visible
 
 		let rect_params = drawing::Rectangle {
 			color: drawing::Color::new(1.0, 1.0, 1.0, 0.5),
@@ -483,7 +484,10 @@ impl WidgetState {
 					// Y
 					transform_widget.content_rel_pos.y + transform_widget.raw_dim.y - thickness - margin,
 				),
-				Vec2::new(transform_widget.raw_dim.x * info.handle_size.x, thickness),
+				Vec2::new(
+					(transform_widget.raw_dim.x * info.handle_size.x).max(min_length),
+					thickness,
+				),
 			));
 		}
 
@@ -497,7 +501,10 @@ impl WidgetState {
 					transform_widget.content_rel_pos.y
 						+ transform_parent.raw_dim.y * (1.0 - info.handle_size.y) * self.data.scrolling_cur.y.clamp(0.0, 1.0),
 				),
-				Vec2::new(thickness, transform_widget.raw_dim.y * info.handle_size.y),
+				Vec2::new(
+					thickness,
+					(transform_widget.raw_dim.y * info.handle_size.y).max(min_length),
+				),
 			));
 		}
 
@@ -696,7 +703,13 @@ impl WidgetState {
 				)?);
 			}
 			Event::MouseCancel => {
-				res = Some(self.invoke_listeners(&mut invoke_data, EventListenerKind::MouseCancel, CallbackMetadata::None)?);
+				let result = self.invoke_listeners(&mut invoke_data, EventListenerKind::MouseCancel, CallbackMetadata::None)?;
+				// No MouseRelease after a cancel. A widget which doesn't know about the cancel still needs it:
+				// a slider held by the other pointer would never be let go otherwise
+				if matches!(result, InvokeListenersResult::AtLeastOneCalled) {
+					self.data.pressed = DeviceBitmask(0);
+				}
+				res = Some(result);
 			}
 			Event::MouseDown(e) => {
 				if hovered && self.data.set_device_pressed(e.device, true) {
@@ -796,4 +809,257 @@ pub fn is_node_visible(tree: &TaffyTree<WidgetID>, node_id: NodeId) -> bool {
 		cur = tree.parent(node_id);
 	}
 	true
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{cell::Cell, rc::Rc};
+
+	use super::*;
+	use crate::{
+		event::{InternalStateChangeEvent, MouseButtonEvent, MouseButtonIndex, MouseMotionEvent},
+		i18n::Translation,
+		layout::LayoutUpdateParams,
+		parser::{Fetchable, tests::layout_from_xml},
+		widget::label::WidgetLabel,
+	};
+
+	fn update(layout: &mut Layout) {
+		layout
+			.update(&mut LayoutUpdateParams {
+				size: Vec2::splat(500.0),
+				timestep_alpha: 0.0,
+			})
+			.unwrap();
+	}
+
+	fn down(pos: Vec2, pointer: usize) -> Event {
+		Event::MouseDown(MouseButtonEvent {
+			index: MouseButtonIndex::Left,
+			pos,
+			device: DeviceBitmask::from_index(pointer),
+		})
+	}
+
+	fn up(pos: Vec2, pointer: usize) -> Event {
+		Event::MouseUp(MouseButtonEvent {
+			index: MouseButtonIndex::Left,
+			pos,
+			device: DeviceBitmask::from_index(pointer),
+		})
+	}
+
+	fn motion(pos: Vec2, pointer: usize) -> Event {
+		Event::MouseMotion(MouseMotionEvent {
+			pos,
+			device: DeviceBitmask::from_index(pointer),
+		})
+	}
+
+	#[derive(Default, Debug, PartialEq)]
+	struct Heard {
+		releases: u32,
+		cancels: u32,
+	}
+
+	/// Pushes the events, returns what the button or the slider heard of them
+	fn listen(id: &str, events: &[Event]) -> Heard {
+		let (mut layout, state) = layout_from_xml(
+			r#"<layout version="2">
+				<elements>
+					<div width="200" height="200" overflow_y="scroll" flex_direction="column">
+						<Button id="button" text="button" width="100" min_height="60" />
+						<Slider id="slider" width="100" min_height="60" height="60" />
+						<div min_height="1000" />
+					</div>
+				</elements>
+			</layout>"#,
+		)
+		.unwrap();
+		update(&mut layout);
+
+		let widget_id = state.fetch_component_by_id(id).unwrap().0.base().get_id();
+		layout
+			.add_event_listener::<Heard, ()>(
+				widget_id,
+				EventListenerKind::MouseRelease,
+				Box::new(|_, _, heard, ()| {
+					heard.releases += 1;
+					Ok(EventResult::Pass)
+				}),
+			)
+			.unwrap();
+		if id == "button" {
+			layout
+				.add_event_listener::<Heard, ()>(
+					widget_id,
+					EventListenerKind::MouseCancel,
+					Box::new(|_, _, heard, ()| {
+						heard.cancels += 1;
+						Ok(EventResult::Pass)
+					}),
+				)
+				.unwrap();
+		}
+
+		let mut heard = Heard::default();
+		for event in events {
+			layout.push_event(event, &mut heard, &mut ()).unwrap();
+		}
+		heard
+	}
+
+	const fn heard(releases: u32, cancels: u32) -> Heard {
+		Heard { releases, cancels }
+	}
+
+	const ON_BUTTON: Vec2 = Vec2::new(20.0, 30.0);
+	const ON_SLIDER: Vec2 = Vec2::new(20.0, 90.0);
+	const SWIPED: Vec2 = Vec2::new(20.0, 50.0); // still on the button
+
+	#[test]
+	fn click_is_released() {
+		let events = [motion(ON_BUTTON, 0), down(ON_BUTTON, 0), up(ON_BUTTON, 0)];
+		assert_eq!(listen("button", &events), heard(1, 0));
+	}
+
+	#[test]
+	fn swipe_is_not_a_click() {
+		let events = [
+			motion(ON_BUTTON, 0),
+			down(ON_BUTTON, 0),
+			motion(SWIPED, 0),
+			up(SWIPED, 0),
+		];
+		assert_eq!(listen("button", &events), heard(0, 1));
+	}
+
+	#[test]
+	fn a_click_after_a_swipe_works() {
+		let (mut layout, state) = layout_from_xml(
+			r#"<layout version="2">
+				<elements>
+					<div width="200" height="200" overflow_y="scroll" flex_direction="column">
+						<Button id="button" text="button" width="100" min_height="60" />
+						<div min_height="1000" />
+					</div>
+				</elements>
+			</layout>"#,
+		)
+		.unwrap();
+		update(&mut layout);
+		let clicks = Rc::new(Cell::new(0));
+		state
+			.fetch_component_as::<crate::components::button::ComponentButton>("button")
+			.unwrap()
+			.on_click(Rc::new({
+				let clicks = clicks.clone();
+				move |_, _| {
+					clicks.set(clicks.get() + 1);
+					Ok(())
+				}
+			}));
+		let mut push = |event: Event| {
+			layout.push_event(&event, &mut (), &mut ()).unwrap();
+			// long enough for the list to come to rest at its top again
+			for _ in 0..300 {
+				layout.tick().unwrap();
+			}
+		};
+		push(motion(ON_BUTTON, 0));
+		push(down(ON_BUTTON, 0));
+		push(motion(SWIPED, 0));
+		push(up(SWIPED, 0));
+		assert_eq!(clicks.get(), 0, "a swipe is not a click");
+		// the pointer has never left the button
+		push(down(SWIPED, 0));
+		push(up(SWIPED, 0));
+		assert_eq!(clicks.get(), 1);
+	}
+
+	#[test]
+	fn swipe_does_not_hold_the_slider_of_the_other_pointer() {
+		let events = [
+			motion(ON_SLIDER, 1),
+			down(ON_SLIDER, 1),
+			motion(ON_BUTTON, 0),
+			down(ON_BUTTON, 0),
+			motion(SWIPED, 0),
+			up(SWIPED, 0),
+			up(ON_SLIDER, 1),
+		];
+		assert_eq!(listen("slider", &events), heard(1, 0));
+	}
+
+	#[test]
+	fn layout_is_recomputed_only_after_a_change() {
+		let (mut layout, state) = layout_from_xml(
+			r#"<layout version="2"><elements><label id="label" text="a" size="20" /></elements></layout>"#,
+		)
+		.unwrap();
+		let label = state.get_widget_id("label").unwrap();
+		layout
+			.add_event_listener::<(), ()>(
+				label,
+				EventListenerKind::InternalStateChange,
+				Box::new(move |common, data, (), ()| {
+					let text = Translation::from_raw_text("a much longer text");
+					data.obj.get_as_mut::<WidgetLabel>().unwrap().set_text(common, text);
+					Ok(EventResult::Pass)
+				}),
+			)
+			.unwrap();
+
+		// tick() and update() take turns, just like in a panel
+		let frame = |layout: &mut Layout| {
+			layout.tick().unwrap();
+			let redraw = layout.check_toggle_needs_redraw();
+			if redraw {
+				update(layout);
+			}
+			redraw
+		};
+
+		update(&mut layout);
+		frame(&mut layout);
+		frame(&mut layout);
+		assert!((0..5).all(|_| !frame(&mut layout)), "redrawn without a change");
+
+		let before = layout.content_size;
+		let event = Event::InternalStateChange(InternalStateChangeEvent { metadata: 0 });
+		layout.push_event(&event, &mut (), &mut ()).unwrap();
+		assert!(frame(&mut layout), "the change was not drawn");
+		assert!(layout.content_size.x > before.x * 2.0, "{before} {}", layout.content_size);
+
+		frame(&mut layout);
+		assert!((0..5).all(|_| !frame(&mut layout)), "redrawn without a change");
+	}
+
+	/// Changes made with `Layout::common()` wait in a queue, only update() looks at it. So update() has to be
+	/// called in every frame and not only when tick() has found something to redraw
+	#[test]
+	fn queued_changes_wait_for_update() {
+		let (mut layout, state) = layout_from_xml(
+			r#"<layout version="2"><elements><label id="label" text="a" size="20" /></elements></layout>"#,
+		)
+		.unwrap();
+		for _ in 0..3 {
+			update(&mut layout);
+			layout.tick().unwrap();
+		}
+		layout.check_toggle_needs_redraw();
+		let before = layout.content_size;
+
+		let label = state.fetch_widget(&layout.state, "label").unwrap().widget;
+		let text = Translation::from_raw_text("a much longer text");
+		label.cast::<WidgetLabel>().unwrap().set_text(&mut layout.common(), text);
+
+		layout.tick().unwrap();
+		assert!(!layout.check_toggle_needs_redraw());
+		assert_eq!(layout.content_size, before);
+
+		update(&mut layout);
+		assert!(layout.check_toggle_needs_redraw());
+		assert!(layout.content_size.x > before.x * 2.0);
+	}
 }

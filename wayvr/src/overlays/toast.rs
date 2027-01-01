@@ -1,6 +1,6 @@
 use std::{
     ops::Add,
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex},
     time::Instant,
 };
 
@@ -25,7 +25,18 @@ use crate::{
     windowing::{OverlaySelector, PIXELS_TO_METERS, Z_ORDER_TOAST, window::OverlayWindowConfig},
 };
 
-static TOAST_NAME: LazyLock<Arc<str>> = LazyLock::new(|| "toast".into());
+pub static TOAST_NAME: LazyLock<Arc<str>> = LazyLock::new(|| "toast".into());
+
+/// The toast shown last: its number, so that the timer of an older one does not take it away, and its tag
+static NEWEST: Mutex<(u32, Option<&'static str>)> = Mutex::new((0, None));
+
+/// Takes the toast with this tag away before its time. Another toast stays.
+pub fn dismiss(app: &mut AppState, tag: &'static str) {
+    if NEWEST.lock().unwrap().1 == Some(tag) {
+        app.tasks
+            .enqueue(TaskType::Overlay(OverlayTask::Drop(OverlaySelector::Name(TOAST_NAME.clone()))));
+    }
+}
 
 #[derive(Clone)]
 pub struct ToastParams {
@@ -37,6 +48,8 @@ pub struct ToastParams {
     pub entry: bool,
     pub sound: bool,
     pub topic: ToastTopic,
+    /// see `dismiss`
+    pub tag: Option<&'static str>,
 }
 
 pub struct Toast {
@@ -65,6 +78,7 @@ impl Toast {
                 entry: true,
                 sound: false,
                 topic,
+                tag: None,
             },
         }
     }
@@ -96,6 +110,11 @@ impl Toast {
 
     pub const fn with_animate(mut self, animate: bool) -> Self {
         self.params.animate = animate;
+        self
+    }
+
+    pub const fn with_tag(mut self, tag: &'static str) -> Self {
+        self.params.tag = Some(tag);
         self
     }
 
@@ -168,11 +187,19 @@ impl BakedToast {
                 selector.clone(),
                 SpawnPos::Fixed,
                 Box::new(move |app| {
+                    let number = {
+                        let mut newest = NEWEST.lock().unwrap();
+                        *newest = (newest.0.wrapping_add(1), self.params.tag);
+                        newest.0
+                    };
                     let maybe_toast = new_toast(self, app);
                     app.tasks.enqueue_at(
-                        // at timeout, drop the overlay by ID instead
-                        // in order to avoid dropping any newer toasts
-                        TaskType::Overlay(OverlayTask::Drop(selector)),
+                        TaskType::Global(Box::new(move |app| {
+                            // (a newer one has a timer of its own)
+                            if NEWEST.lock().unwrap().0 == number {
+                                app.tasks.enqueue(TaskType::Overlay(OverlayTask::Drop(selector)));
+                            }
+                        })),
                         destroy_at,
                     );
                     maybe_toast

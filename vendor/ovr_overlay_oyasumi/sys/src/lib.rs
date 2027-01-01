@@ -80,6 +80,12 @@ include_cpp! {
     generate!("vr::VRCompositor")
     generate_pod!("vr::EVRCompositorError")
     generate_pod!("vr::Compositor_CumulativeStats")
+
+    // screenshots
+    generate!("vr::IVRScreenshots")
+    generate!("vr::VRScreenshots")
+    generate_pod!("vr::EVRScreenshotError")
+    generate_pod!("vr::ScreenshotHandle_t")
 }
 
 //pub use ffi::vr::*;
